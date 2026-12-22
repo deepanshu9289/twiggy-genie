@@ -6,3 +6,8 @@ __pycache__/
 *.sqlite3
 .pytest_cache/
 .vscode/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
