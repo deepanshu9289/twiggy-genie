@@ -1,3 +1,13 @@
+from app.auth_dependency import get_current_user
+from fastapi import Depends
+from fastapi.security import OAuth2PasswordRequestForm
+from app.security import create_access_token
+from pydantic import EmailStr
+
+from app.user_service import (
+    register_user,
+    authenticate_user
+)
 from typing import Optional, Literal
 
 from fastapi import FastAPI, HTTPException, Query
@@ -351,3 +361,112 @@ def delivery_endpoint(
         )
 
     return result
+
+class RegisterRequest(BaseModel):
+    full_name: str = Field(
+        min_length=2,
+        max_length=100
+    )
+    email: EmailStr
+    password: str = Field(
+        min_length=8,
+        max_length=128
+    )
+
+
+class UserResponse(BaseModel):
+    id: str
+    full_name: str
+    email: EmailStr
+    is_active: bool
+    created_at: str
+    updated_at: str
+
+
+class RegisterResponse(BaseModel):
+    message: str
+    user: UserResponse
+
+
+@app.post(
+    "/auth/register",
+    status_code=201,
+    response_model=RegisterResponse,
+    tags=["Authentication"]
+)
+def register_customer(request: RegisterRequest):
+    try:
+        user = register_user(
+            full_name=request.full_name,
+            email=str(request.email),
+            password=request.password
+        )
+
+        return {
+            "message": "User registered successfully",
+            "user": user
+        }
+
+    except ValueError as error:
+        message = str(error)
+
+        if (
+            "already registered" in message
+            or "already exist" in message
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Email already registered."
+            )
+
+        raise HTTPException(
+            status_code=400,
+            detail=message
+        )
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str
+
+
+@app.post(
+    "/auth/login",
+    response_model=TokenResponse,
+    tags=["Authentication"]
+)
+def login_customer(
+    form_data: OAuth2PasswordRequestForm = Depends()
+):
+    user = authenticate_user(
+        email=form_data.username,
+        password=form_data.password
+    )
+
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password.",
+            headers={
+                "WWW-Authenticate": "Bearer"
+            }
+        )
+
+    access_token = create_access_token(
+        user_id=user["id"]
+    )
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer"
+    }
+
+
+@app.get(
+    "/auth/me",
+    response_model=UserResponse,
+    tags=["Authentication"]
+)
+def read_current_customer(
+    current_user: dict = Depends(get_current_user)
+):
+    return current_user
