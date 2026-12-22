@@ -1,0 +1,353 @@
+from typing import Optional, Literal
+
+from fastapi import FastAPI, HTTPException, Query
+
+from pydantic import BaseModel, Field
+
+from app.database import get_connection
+
+from app.search_engine import search_food
+
+from app.restaurant_service import (
+    get_restaurants,
+    get_menu
+)
+
+from app.recommendation import recommend_food
+
+from app.delivery_service import estimate_delivery
+
+
+app = FastAPI(
+    title="Twiggy Genie Commerce API",
+    description=(
+        "AI-powered food discovery, recommendations, "
+        "restaurant menus and delivery estimation."
+    ),
+    version="1.0.0"
+)
+
+
+# ==========================================
+# REQUEST MODELS
+# ==========================================
+
+
+class RecommendationRequest(BaseModel):
+
+    query: str = ""
+
+    city: str
+
+    budget: float = Field(
+        gt=0,
+        allow_inf_nan=False
+    )
+
+    diet: Literal["", "veg", "nonveg", "egg"] = ""
+
+    allergens: list[str] = Field(
+        default_factory=list
+    )
+
+    min_rating: float = Field(
+        default=0,
+        ge=0,
+        le=5
+    )
+
+    jain_only: bool = False
+
+    max_spice: int = Field(
+        default=5,
+        ge=0,
+        le=5
+    )
+
+    limit: int = Field(
+        default=5,
+        ge=1,
+        le=50
+    )
+
+
+class DeliveryRequest(BaseModel):
+
+    dish_id: str
+
+    customer_lat: float = Field(
+        ge=-90,
+        le=90
+    )
+
+    customer_lng: float = Field(
+        ge=-180,
+        le=180
+    )
+
+
+# ==========================================
+# HOME ENDPOINT
+# ==========================================
+
+
+@app.get("/", tags=["General"])
+def home():
+
+    return {
+        "name": "Twiggy Genie Commerce API",
+        "version": "1.0.0",
+        "status": "running",
+        "documentation": "/docs"
+    }
+
+
+# ==========================================
+# HEALTH CHECK
+# ==========================================
+
+
+@app.get("/health", tags=["General"])
+def health_check():
+
+    conn = None
+
+    try:
+
+        conn = get_connection()
+
+        restaurants = conn.execute(
+            "SELECT COUNT(*) FROM restaurants"
+        ).fetchone()[0]
+
+        dishes = conn.execute(
+            "SELECT COUNT(*) FROM dishes"
+        ).fetchone()[0]
+
+        return {
+            "status": "healthy",
+            "database": "connected",
+            "restaurants": restaurants,
+            "dishes": dishes
+        }
+
+    except Exception:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Database unavailable"
+        )
+
+    finally:
+
+        if conn is not None:
+            conn.close()
+
+
+# ==========================================
+# RESTAURANT SEARCH
+# ==========================================
+
+
+@app.get(
+    "/restaurants",
+    tags=["Restaurants"]
+)
+def restaurants_endpoint(
+    city: str = ""
+):
+
+    results = get_restaurants(city)
+
+    return {
+        "total_results": len(results),
+        "restaurants": results
+    }
+
+
+# ==========================================
+# RESTAURANT MENU
+# ==========================================
+
+
+@app.get(
+    "/restaurants/{restaurant_id}/menu",
+    tags=["Restaurants"]
+)
+def menu_endpoint(
+    restaurant_id: str
+):
+
+    result = get_menu(
+        restaurant_id.upper()
+    )
+
+    if "error" in result:
+
+        raise HTTPException(
+            status_code=404,
+            detail=result["error"]
+        )
+
+    return result
+
+
+# ==========================================
+# FOOD SEARCH
+# ==========================================
+
+
+@app.get(
+    "/dishes/search",
+    tags=["Food Search"]
+)
+def food_search_endpoint(
+
+    query: str = "",
+
+    city: str = "",
+
+    max_price: Optional[float] = Query(
+        default=None,
+        gt=0
+    ),
+
+    diet: Literal["", "veg", "nonveg", "egg"] = "",
+
+    allergens: str = "",
+
+    min_rating: float = Query(
+        default=0,
+        ge=0,
+        le=5
+    ),
+
+    jain_only: bool = False,
+
+    max_spice: int = Query(
+        default=5,
+        ge=0,
+        le=5
+    ),
+
+    sort_by: Literal[
+        "rating",
+        "price",
+        "fastest"
+    ] = "rating",
+
+    limit: int = Query(
+        default=10,
+        ge=1,
+        le=100
+    )
+
+):
+
+    allergen_list = [
+        item.strip().lower()
+        for item in allergens.split(",")
+        if item.strip()
+    ]
+
+    results = search_food(
+        query=query,
+        city=city,
+        max_price=max_price,
+        diet=diet,
+        allergens=allergen_list,
+        min_rating=min_rating,
+        jain_only=jain_only,
+        max_spice=max_spice,
+        sort_by=sort_by
+    )
+
+    return {
+        "total_results": len(results),
+        "returned_results": len(results[:limit]),
+        "dishes": results[:limit]
+    }
+
+
+# ==========================================
+# INTELLIGENT RECOMMENDATIONS
+# ==========================================
+
+
+@app.post(
+    "/recommendations",
+    tags=["Recommendations"]
+)
+def recommendation_endpoint(
+    request: RecommendationRequest
+):
+
+    results = search_food(
+        query=request.query,
+        city=request.city,
+        max_price=request.budget,
+        diet=request.diet,
+        allergens=request.allergens,
+        min_rating=request.min_rating,
+        jain_only=request.jain_only,
+        max_spice=request.max_spice
+    )
+
+    recommendations = recommend_food(
+        results,
+        request.budget,
+        request.limit
+    )
+
+    return {
+        "city": request.city,
+        "budget": request.budget,
+        "total_matches": len(results),
+        "total_recommendations": len(
+            recommendations
+        ),
+        "recommendations": recommendations
+    }
+
+
+# ==========================================
+# DELIVERY ESTIMATION
+# ==========================================
+
+
+@app.post(
+    "/delivery/estimate",
+    tags=["Delivery"]
+)
+def delivery_endpoint(
+    request: DeliveryRequest
+):
+
+    try:
+
+        result = estimate_delivery(
+            request.dish_id.upper(),
+            request.customer_lat,
+            request.customer_lng
+        )
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    if "error" in result:
+
+        status_code = 404
+
+        if result["error"] == "Restaurant is closed":
+            status_code = 409
+
+        raise HTTPException(
+            status_code=status_code,
+            detail=result["error"]
+        )
+
+    return result
