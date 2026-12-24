@@ -1,4 +1,4 @@
-
+from app.order_database import create_cart_order_tables
 import json
 
 from app.database import (
@@ -15,6 +15,7 @@ def seed_database():
     create_tables()
     create_users_table()
     create_customer_profile_tables()
+    create_cart_order_tables()
 
     restaurants = load_restaurants()
     dishes = load_dishes()

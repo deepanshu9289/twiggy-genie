@@ -1,3 +1,6 @@
+from app.order_tracking import order_simulator_lifespan
+from app.order_api import order_router
+from app.cart_api import cart_router
 from app.auth_dependency import get_current_user
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordRequestForm
@@ -29,6 +32,7 @@ from app.delivery_service import estimate_delivery
 
 
 app = FastAPI(
+    lifespan=order_simulator_lifespan,
     title="Twiggy Genie Commerce API",
     description=(
         "AI-powered food discovery, recommendations, "
@@ -486,3 +490,5 @@ app.include_router(profile_router)
 from app.personalization_api import personalization_router
 
 app.include_router(personalization_router)
+app.include_router(cart_router)
+app.include_router(order_router)
