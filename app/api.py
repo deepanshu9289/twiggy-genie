@@ -470,3 +470,19 @@ def read_current_customer(
     current_user: dict = Depends(get_current_user)
 ):
     return current_user
+
+# ==========================================
+# PROTECTED CUSTOMER PROFILE AND ADDRESS APIs
+# ==========================================
+
+from app.profile_api import profile_router
+
+app.include_router(profile_router)
+
+# ==========================================
+# PERSONALIZED RECOMMENDATION API
+# ==========================================
+
+from app.personalization_api import personalization_router
+
+app.include_router(personalization_router)

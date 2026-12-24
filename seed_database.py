@@ -4,6 +4,7 @@ import json
 from app.database import (
     create_tables,
     create_users_table,
+    create_customer_profile_tables,
     get_connection
 )
 from app.data_loader import load_restaurants, load_dishes
@@ -13,6 +14,7 @@ def seed_database():
 
     create_tables()
     create_users_table()
+    create_customer_profile_tables()
 
     restaurants = load_restaurants()
     dishes = load_dishes()
