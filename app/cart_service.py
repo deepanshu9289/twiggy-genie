@@ -92,6 +92,7 @@ def validate_quantity(quantity):
 # ==========================================
 
 
+
 def get_cart_customer_context(conn, user_id):
 
     user_id = ensure_active_profile_customer(
@@ -104,11 +105,48 @@ def get_cart_customer_context(conn, user_id):
         user_id
     )
 
-    return read_customer_context(
+    context = read_customer_context(
         conn,
         user_id,
         profile_row
     )
+
+    profile_diet = context["profile"]["diet"]
+
+    allowed_diets = (
+        [profile_diet]
+        if profile_diet
+        else []
+    )
+
+    if profile_diet == "egg":
+
+        evaluation = conn.execute(
+            """
+            SELECT diet_mode
+
+            FROM evaluation_customers
+
+            WHERE user_id = ?
+            """,
+            (user_id,)
+        ).fetchone()
+
+        if (
+            evaluation is not None
+            and evaluation["diet_mode"]
+            == "eggetarian"
+        ):
+
+            allowed_diets = [
+                "veg",
+                "egg"
+            ]
+
+    context["allowed_diets"] = allowed_diets
+
+    return context
+
 
 
 # ==========================================
@@ -191,6 +229,7 @@ def decode_dish_allergens(value):
     return allergens
 
 
+
 def validate_cart_dish(row, context):
 
     profile = context["profile"]
@@ -206,7 +245,9 @@ def validate_cart_dish(row, context):
             "Dish or restaurant is unavailable."
         ]
 
-    # Restaurant availability
+    # ======================================
+    # RESTAURANT AVAILABILITY
+    # ======================================
 
     if row["is_open"] != 1:
 
@@ -214,7 +255,9 @@ def validate_cart_dish(row, context):
             "Restaurant is closed."
         )
 
-    # Delivery city
+    # ======================================
+    # DELIVERY CITY
+    # ======================================
 
     effective_city = context["effective_city"]
 
@@ -235,9 +278,18 @@ def validate_cart_dish(row, context):
                 "Restaurant is outside your delivery city."
             )
 
-    # Dietary preference
+    # ======================================
+    # DIETARY PREFERENCE
+    # ======================================
 
     dish_diet = row["diet"]
+
+    allowed_diets = context.get(
+        "allowed_diets",
+        [profile["diet"]]
+        if profile["diet"]
+        else []
+    )
 
     if dish_diet not in (
         "veg",
@@ -250,15 +302,17 @@ def validate_cart_dish(row, context):
         )
 
     elif (
-        profile["diet"]
-        and profile["diet"] != dish_diet
+        allowed_diets
+        and dish_diet not in allowed_diets
     ):
 
         issues.append(
             "Dish conflicts with your dietary preference."
         )
 
-    # Allergen safety
+    # ======================================
+    # ALLERGEN SAFETY
+    # ======================================
 
     allergens = decode_dish_allergens(
         row["allergens"]
@@ -283,7 +337,9 @@ def validate_cart_dish(row, context):
                 allergen_result["message"]
             )
 
-    # Jain food safety
+    # ======================================
+    # JAIN FOOD SAFETY
+    # ======================================
 
     if row["jain_friendly"] not in (0, 1):
 
@@ -305,7 +361,9 @@ def validate_cart_dish(row, context):
                 jain_result["message"]
             )
 
-    # Spice preference
+    # ======================================
+    # SPICE PREFERENCE
+    # ======================================
 
     spice_result = check_spice_compatibility(
         profile["max_spice"],
@@ -318,7 +376,9 @@ def validate_cart_dish(row, context):
             spice_result["message"]
         )
 
-    # Minimum rating
+    # ======================================
+    # MINIMUM RATING
+    # ======================================
 
     rating = row["rating"]
 
@@ -338,7 +398,9 @@ def validate_cart_dish(row, context):
             "Dish rating is below your preference."
         )
 
-    # Disliked ingredients recorded in dish name
+    # ======================================
+    # DISLIKED INGREDIENTS
+    # ======================================
 
     dish_name = " ".join(
         row["dish_name"].casefold().split()
@@ -358,7 +420,9 @@ def validate_cart_dish(row, context):
 
             break
 
-    # Price integrity
+    # ======================================
+    # PRICE INTEGRITY
+    # ======================================
 
     if (
         type(row["price"]) is not int
@@ -778,3 +842,127 @@ def clear_cart(user_id):
             user_id,
             context
         )
+
+
+# ==========================================
+# ATOMIC CART ITEM REPLACEMENT
+# ==========================================
+
+
+def replace_cart_item(
+    user_id,
+    old_dish_id,
+    new_dish_id,
+    quantity=None
+):
+
+    old_dish_id = validate_dish_id(
+        old_dish_id
+    )
+
+    new_dish_id = validate_dish_id(
+        new_dish_id
+    )
+
+    if old_dish_id == new_dish_id:
+
+        raise CartValidationError(
+            "Use quantity update for the same dish."
+        )
+
+    if quantity is not None:
+
+        validate_quantity(quantity)
+
+    with database_transaction(
+        write=True
+    ) as conn:
+
+        context = get_cart_customer_context(
+            conn,
+            user_id
+        )
+
+        user_id = context["user_id"]
+
+        old_quantity = get_existing_quantity(
+            conn,
+            user_id,
+            old_dish_id
+        )
+
+        if old_quantity == 0:
+
+            raise CartItemNotFoundError(
+                "Original dish is not present "
+                "in your cart."
+            )
+
+        ensure_dish_exists(
+            conn,
+            new_dish_id
+        )
+
+        replacement_quantity = (
+            old_quantity
+            if quantity is None
+            else quantity
+        )
+
+        existing_new_quantity = (
+            get_existing_quantity(
+                conn,
+                user_id,
+                new_dish_id
+            )
+        )
+
+        final_quantity = validate_quantity(
+            replacement_quantity
+            + existing_new_quantity
+        )
+
+        conn.execute(
+            """
+            DELETE FROM cart_items
+
+            WHERE user_id = ?
+            AND dish_id = ?
+            """,
+            (
+                user_id,
+                old_dish_id
+            )
+        )
+
+        conn.execute(
+            """
+            INSERT INTO cart_items (
+                user_id,
+                dish_id,
+                quantity
+            )
+            VALUES (?, ?, ?)
+
+            ON CONFLICT(user_id, dish_id)
+            DO UPDATE SET
+                quantity = excluded.quantity
+            """,
+            (
+                user_id,
+                new_dish_id,
+                final_quantity
+            )
+        )
+
+        snapshot = get_cart_snapshot(
+            conn,
+            user_id,
+            context
+        )
+
+        validate_cart_snapshot(
+            snapshot
+        )
+
+        return snapshot

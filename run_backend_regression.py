@@ -22,6 +22,8 @@ EXPECTED_PROFILE_CHECKS = 2353
 
 EXPECTED_COMMERCE_TESTS = 105
 
+EXPECTED_MCP_TESTS = 105
+
 
 COMMERCE_TEST_MODULES = (
     "test_cart_service",
@@ -29,6 +31,23 @@ COMMERCE_TEST_MODULES = (
     "test_order_preview",
     "test_order_placement",
     "test_order_tracking"
+)
+
+
+MCP_TEST_MODULES = (
+    "test_mcp_security",
+    "test_mcp_catalog",
+    "test_mcp_cart",
+    "test_mcp_orders",
+    "test_evaluation_token",
+    "test_mcp_transport",
+    "test_mcp_transport_security",
+    "test_mcp_live_client"
+)
+
+
+STANDALONE_TEST_MODULES = (
+    COMMERCE_TEST_MODULES + MCP_TEST_MODULES
 )
 
 
@@ -43,7 +62,8 @@ REQUIRED_TABLES = {
     "order_confirmations",
     "orders",
     "order_items",
-    "order_status_events"
+    "order_status_events",
+    "evaluation_customers"
 }
 
 
@@ -564,7 +584,7 @@ def run_profile_regression(
 
     excluded_files = [
         module + ".py"
-        for module in COMMERCE_TEST_MODULES
+        for module in STANDALONE_TEST_MODULES
     ]
 
     child_code = f"""
@@ -716,6 +736,89 @@ print(
 
 
 # ==========================================
+# MCP REGRESSION
+# ==========================================
+
+
+def run_mcp_regression(
+    isolated_project,
+    isolated_database
+):
+
+    print("\n" + "=" * 70)
+
+    print("PHASE 3 — COMPLETE MCP REGRESSION")
+
+    print("=" * 70)
+
+    child_code = f"""
+import unittest
+
+from pathlib import Path
+
+import app.database as database
+
+expected_database = Path(
+    {str(isolated_database)!r}
+).resolve()
+
+if Path(database.DB_PATH).resolve() != expected_database:
+
+    raise RuntimeError(
+        "Unsafe database path detected."
+    )
+
+program = unittest.main(
+    module=None,
+    argv=[
+        "unittest",
+        "-v",
+        *{list(MCP_TEST_MODULES)!r}
+    ],
+    exit=False
+)
+
+result = program.result
+
+if (
+    not result.wasSuccessful()
+    or result.testsRun != {EXPECTED_MCP_TESTS}
+    or result.skipped
+    or result.expectedFailures
+    or result.unexpectedSuccesses
+):
+
+    raise SystemExit(1)
+
+if Path(database.DB_PATH).resolve() != expected_database:
+
+    raise RuntimeError(
+        "Database path was not restored."
+    )
+
+print(
+    "ALL {EXPECTED_MCP_TESTS} MCP TESTS PASSED"
+)
+"""
+
+    output = run_python(
+        ["-c", child_code],
+        isolated_project
+    )
+
+    if (
+        f"ALL {EXPECTED_MCP_TESTS} "
+        "MCP TESTS PASSED"
+    ) not in output:
+
+        raise RuntimeError(
+            "MCP regression did not pass."
+        )
+
+    return EXPECTED_MCP_TESTS
+
+
+# ==========================================
 # COMPLETE BACKEND REGRESSION
 # ==========================================
 
@@ -732,7 +835,7 @@ def run_backend_regression():
             "Original database was not found."
         )
 
-    for module in COMMERCE_TEST_MODULES:
+    for module in STANDALONE_TEST_MODULES:
 
         if not (
             PROJECT_ROOT / (module + ".py")
@@ -795,6 +898,11 @@ def run_backend_regression():
                     isolated_project,
                     isolated_database
                 )
+            )
+
+            mcp_tests = run_mcp_regression(
+                isolated_project,
+                isolated_database
             )
 
             print("\nFINAL DATABASE VERIFICATION")
@@ -865,8 +973,18 @@ def run_backend_regression():
     )
 
     print(
+        "MCP test modules passed:",
+        len(MCP_TEST_MODULES)
+    )
+
+    print(
+        "MCP test cases passed:",
+        mcp_tests
+    )
+
+    print(
         "Total reported passing checks and cases:",
-        profile_checks + commerce_tests
+        profile_checks + commerce_tests + mcp_tests
     )
 
     print("\nALL BACKEND REGRESSION TESTS PASSED")

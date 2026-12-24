@@ -1,3 +1,9 @@
+from app.mcp_transport import (
+    twiggy_application_lifespan,
+    MCPTransport
+)
+from app.eval_api import evaluation_router
+from app.mcp_auth_api import mcp_auth_router
 from app.order_tracking import order_simulator_lifespan
 from app.order_api import order_router
 from app.cart_api import cart_router
@@ -32,7 +38,7 @@ from app.delivery_service import estimate_delivery
 
 
 app = FastAPI(
-    lifespan=order_simulator_lifespan,
+    lifespan=twiggy_application_lifespan,
     title="Twiggy Genie Commerce API",
     description=(
         "AI-powered food discovery, recommendations, "
@@ -492,3 +498,14 @@ from app.personalization_api import personalization_router
 app.include_router(personalization_router)
 app.include_router(cart_router)
 app.include_router(order_router)
+app.include_router(mcp_auth_router)
+app.include_router(evaluation_router)
+# ==========================================
+# AUTHENTICATED MCP HTTP ENDPOINT
+# ==========================================
+
+app.mount(
+    "/",
+    MCPTransport(),
+    name="twiggy_mcp"
+)

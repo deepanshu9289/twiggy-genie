@@ -258,6 +258,60 @@ SCHEMA = (
 )
 
 
+# ==========================================
+# EVALUATION CUSTOMER DATABASE
+# ==========================================
+
+
+SCHEMA = SCHEMA + (
+
+    """
+    CREATE TABLE IF NOT EXISTS evaluation_customers (
+
+        user_id TEXT PRIMARY KEY NOT NULL
+            REFERENCES users(id)
+            ON DELETE CASCADE,
+
+        diet_mode TEXT NOT NULL
+            CHECK (
+                diet_mode IN (
+                    'veg',
+                    'jain',
+                    'eggetarian',
+                    'nonveg'
+                )
+            ),
+
+        requester_hash TEXT NOT NULL,
+
+        created_at INTEGER NOT NULL
+            CHECK (
+                typeof(created_at) = 'integer'
+            )
+    )
+    """,
+
+    """
+    CREATE INDEX IF NOT EXISTS
+        idx_evaluation_requester_created
+
+        ON evaluation_customers(
+            requester_hash,
+            created_at
+        )
+    """,
+
+    """
+    CREATE INDEX IF NOT EXISTS
+        idx_evaluation_created
+
+        ON evaluation_customers(
+            created_at
+        )
+    """
+)
+
+
 def create_cart_order_tables():
 
     with database_transaction(write=True) as conn:
