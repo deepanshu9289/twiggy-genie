@@ -472,7 +472,8 @@ async def add_to_cart(
 
     dish_id: MCPDishID,
 
-    quantity: MCPQuantity = 1
+    quantity: MCPQuantity = 1,
+    expected_revision: Annotated[int, Field(strict=True, ge=0)] | None = None
 
 ) -> CartResponse:
 
@@ -494,7 +495,8 @@ async def add_to_cart(
     return await execute_mcp_cart_operation(
         cart_add_item,
         dish_id,
-        quantity
+        quantity,
+        expected_revision
     )
 
 
@@ -533,7 +535,8 @@ async def update_cart_quantity(
 
     dish_id: MCPDishID,
 
-    quantity: MCPQuantity
+    quantity: MCPQuantity,
+    expected_revision: Annotated[int, Field(strict=True, ge=0)] | None = None
 
 ) -> CartResponse:
 
@@ -552,7 +555,8 @@ async def update_cart_quantity(
     return await execute_mcp_cart_operation(
         cart_update_quantity,
         dish_id,
-        quantity
+        quantity,
+        expected_revision
     )
 
 
@@ -564,7 +568,8 @@ async def update_cart_quantity(
 @mcp.tool()
 async def remove_from_cart(
 
-    dish_id: MCPDishID
+    dish_id: MCPDishID,
+    expected_revision: Annotated[int, Field(strict=True, ge=0)] | None = None
 
 ) -> CartResponse:
 
@@ -579,7 +584,8 @@ async def remove_from_cart(
 
     return await execute_mcp_cart_operation(
         cart_remove_item,
-        dish_id
+        dish_id,
+        expected_revision
     )
 
 
@@ -591,7 +597,8 @@ async def remove_from_cart(
 @mcp.tool()
 async def clear_cart(
 
-    confirm: StrictBool
+    confirm: StrictBool,
+    expected_revision: Annotated[int, Field(strict=True, ge=0)] | None = None
 
 ) -> CartResponse:
 
@@ -614,7 +621,8 @@ async def clear_cart(
         )
 
     return await execute_mcp_cart_operation(
-        cart_clear
+        cart_clear,
+        expected_revision
     )
 
 
@@ -630,7 +638,8 @@ async def replace_cart_item(
 
     new_dish_id: MCPDishID,
 
-    quantity: MCPQuantity | None = None
+    quantity: MCPQuantity | None = None,
+    expected_revision: Annotated[int, Field(strict=True, ge=0)] | None = None
 
 ) -> CartResponse:
 
@@ -654,7 +663,8 @@ async def replace_cart_item(
         cart_replace_item,
         old_dish_id,
         new_dish_id,
-        quantity
+        quantity,
+        expected_revision
     )
 
 

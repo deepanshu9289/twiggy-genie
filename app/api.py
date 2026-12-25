@@ -500,6 +500,8 @@ app.include_router(cart_router)
 app.include_router(order_router)
 app.include_router(mcp_auth_router)
 app.include_router(evaluation_router)
+from app.agent_api import agent_router
+app.include_router(agent_router)
 # ==========================================
 # AUTHENTICATED MCP HTTP ENDPOINT
 # ==========================================

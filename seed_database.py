@@ -1,3 +1,9 @@
+from app.agent_action_database import (
+    create_agent_action_tables
+)
+from app.conversation_database import (
+    create_conversation_tables
+)
 from app.order_database import create_cart_order_tables
 import json
 
@@ -16,6 +22,8 @@ def seed_database():
     create_users_table()
     create_customer_profile_tables()
     create_cart_order_tables()
+    create_conversation_tables()
+    create_agent_action_tables()
 
     restaurants = load_restaurants()
     dishes = load_dishes()

@@ -23,6 +23,10 @@ EXPECTED_PROFILE_CHECKS = 2353
 EXPECTED_COMMERCE_TESTS = 105
 
 EXPECTED_MCP_TESTS = 105
+EXPECTED_AI_TESTS = 368
+EXPECTED_FOUNDATION_CHECKS = 26
+EXPECTED_FOUNDATION_SMOKES = 1
+EXPECTED_TOTAL_SUITES = 83
 
 
 COMMERCE_TEST_MODULES = (
@@ -46,9 +50,91 @@ MCP_TEST_MODULES = (
 )
 
 
-STANDALONE_TEST_MODULES = (
-    COMMERCE_TEST_MODULES + MCP_TEST_MODULES
+AI_TEST_MODULES = (
+    'test_ai_config',
+    'test_conversation_service',
+    'test_agent_mcp_client',
+    'test_gemini_provider',
+    'test_agent_reasoning',
+    'test_agent_conversation_service',
+    'test_agent_customer_context',
+    'test_agent_action_policy',
+    'test_agent_approval_service',
+    'test_cart_revision_guard',
+    'test_agent_approved_execution',
+    'test_agent_cart_planning',
+    'test_agent_order_execution',
+    'test_agent_order_planning',
+    'test_agent_order_cancellation',
+    'test_agent_guardrails',
+    'test_agent_http_api',
+    'test_gemini_streaming',
+    'test_agent_streaming',
+    'test_agent_streaming_security',
 )
+
+FOUNDATION_TEST_SCRIPTS = (
+    ('test_database', 'DATABASE CONNECTION SUCCESSFUL', 0),
+    ('test_delivery', 'ALL 4 DELIVERY TESTS PASSED', 4),
+    ('test_security', 'ALL 7 SECURITY TESTS PASSED', 7),
+    ('test_user_service', 'ALL 7 USER SERVICE TESTS PASSED', 7),
+    ('test_auth_api', 'ALL 8 AUTHENTICATION SECURITY TESTS PASSED', 8),
+)
+
+PROFILE_TEST_MODULES = (
+    'test_add_address',
+    'test_address_concurrency',
+    'test_address_lifecycle',
+    'test_address_regression',
+    'test_address_security',
+    'test_address_service_foundation',
+    'test_automatic_default_address',
+    'test_combined_profile_validation',
+    'test_complete_address',
+    'test_customer_context',
+    'test_customer_journey',
+    'test_default_address_concurrency',
+    'test_default_address_regression',
+    'test_default_address_repair',
+    'test_default_address_replacement',
+    'test_default_address_security',
+    'test_delete_address',
+    'test_food_safety',
+    'test_get_address_by_id',
+    'test_get_addresses',
+    'test_get_customer_profile',
+    'test_get_default_address',
+    'test_jain_preferences',
+    'test_min_rating',
+    'test_partial_customer_profile',
+    'test_personalized_delivery',
+    'test_personalized_recommendations',
+    'test_preferred_budget',
+    'test_preferred_city',
+    'test_preferred_platform',
+    'test_profile_concurrency',
+    'test_profile_database',
+    'test_profile_initialization',
+    'test_profile_input_security',
+    'test_profile_lifecycle',
+    'test_profile_service_foundation',
+    'test_profile_transaction_safety',
+    'test_profile_validation',
+    'test_protected_profile_api',
+    'test_reset_customer_profile',
+    'test_set_default_address',
+    'test_spice_preferences',
+    'test_transaction_safety',
+    'test_update_address',
+    'test_update_customer_profile',
+)
+
+STANDALONE_TEST_MODULES = (
+    COMMERCE_TEST_MODULES + MCP_TEST_MODULES + AI_TEST_MODULES
+    + tuple(module for module, _, _ in FOUNDATION_TEST_SCRIPTS)
+)
+
+ALL_TEST_MODULES = PROFILE_TEST_MODULES + STANDALONE_TEST_MODULES
 
 
 REQUIRED_TABLES = {
@@ -63,7 +149,12 @@ REQUIRED_TABLES = {
     "orders",
     "order_items",
     "order_status_events",
-    "evaluation_customers"
+    "evaluation_customers",
+    "agent_conversations",
+    "agent_turns",
+    "agent_tool_events",
+    "agent_action_approvals",
+    "agent_action_dispatches"
 }
 
 
@@ -103,6 +194,9 @@ def capture_database_hashes(path):
 
         "journal": calculate_file_hash(
             Path(str(path) + "-journal")
+        ),
+        "shm": calculate_file_hash(
+            Path(str(path) + "-shm")
         )
     }
 
@@ -427,6 +521,65 @@ def verify_database(path):
 
         print("PASS: Cart revision triggers")
 
+        # Verify the exact concurrency indexes in the uploaded AI schema.
+        required_agent_indexes = {
+            "idx_agent_conversations_user",
+            "idx_agent_turns_conversation",
+            "idx_agent_turns_user",
+            "idx_agent_one_running_turn",
+            "idx_agent_running_turn_leases",
+            "idx_agent_tool_events_turn",
+            "idx_agent_single_pending_approval",
+            "idx_agent_approval_customer_state",
+            "idx_agent_approval_expiration"
+        }
+        indexes = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index'"
+        )}
+        missing_indexes = required_agent_indexes - indexes
+        if missing_indexes:
+            raise RuntimeError("Missing AI indexes: " + ", ".join(sorted(missing_indexes)))
+
+        for table, index, condition in (
+            ("agent_turns", "idx_agent_one_running_turn", "wherestatus='running'"),
+            ("agent_action_approvals", "idx_agent_single_pending_approval", "wherestate='pending'")
+        ):
+            entries = {row[1]: row for row in conn.execute(f"PRAGMA index_list('{table}')")}
+            row = entries.get(index)
+            columns = [column[2] for column in conn.execute(f"PRAGMA index_info('{index}')")]
+            definition = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (index,)
+            ).fetchone()
+            normalized = re.sub(r"\s+", "", (definition[0] or "").lower()) if definition else ""
+            if not row or row[2] != 1 or row[4] != 1 or columns != ["conversation_id"] or condition not in normalized:
+                raise RuntimeError("Invalid AI concurrency index: " + index)
+        print("PASS: AI conversation and approval indexes")
+
+        # Do not assume an unresolved mutation failed. Existing RUNNING or
+        # UNKNOWN records are permitted, but cross-owner references are not.
+        if conn.execute("""
+            SELECT 1 FROM agent_turns
+            GROUP BY conversation_id, client_request_id HAVING COUNT(*) > 1
+        """).fetchone():
+            raise RuntimeError("Duplicate AI client request ID")
+        if conn.execute("""
+            SELECT 1 FROM agent_turns WHERE status='RUNNING'
+            GROUP BY conversation_id HAVING COUNT(*) > 1
+        """).fetchone():
+            raise RuntimeError("Multiple running turns in one conversation")
+        if conn.execute("""
+            SELECT 1 FROM agent_action_approvals WHERE state='PENDING'
+            GROUP BY conversation_id HAVING COUNT(*) > 1
+        """).fetchone():
+            raise RuntimeError("Multiple pending actions in one conversation")
+        if conn.execute("""
+            SELECT 1 FROM agent_action_dispatches AS d
+            LEFT JOIN agent_action_approvals AS a ON d.approval_id=a.id
+            WHERE a.id IS NULL
+        """).fetchone():
+            raise RuntimeError("Orphaned AI action reservation")
+        print("PASS: AI request, turn, approval and dispatch integrity")
+
     finally:
 
         conn.close()
@@ -600,11 +753,14 @@ suites = [
     if path.name not in excluded
 ]
 
-if len(suites) != {EXPECTED_PROFILE_SUITES}:
-
+expected_suite_names = {sorted(module + ".py" for module in PROFILE_TEST_MODULES)!r}
+actual_suite_names = sorted(path.name for path in suites)
+if len(suites) != {EXPECTED_PROFILE_SUITES} or actual_suite_names != expected_suite_names:
     raise RuntimeError(
-        "Unexpected profile regression suite count: "
-        + str(len(suites))
+        "Profile regression discovery mismatch. Missing: "
+        + str(sorted(set(expected_suite_names) - set(actual_suite_names)))
+        + "; unexpected: "
+        + str(sorted(set(actual_suite_names) - set(expected_suite_names)))
     )
 
 regression.discover_test_files = lambda: suites
@@ -818,6 +974,167 @@ print(
     return EXPECTED_MCP_TESTS
 
 
+def run_ai_regression(
+    isolated_project,
+    isolated_database
+):
+
+    print("\n" + "=" * 70)
+
+    print("PHASE 4 — COMPLETE AI AGENT REGRESSION")
+
+    print("=" * 70)
+
+    child_code = f"""
+import unittest
+
+from pathlib import Path
+
+import app.database as database
+
+expected_database = Path(
+    {str(isolated_database)!r}
+).resolve()
+
+if Path(database.DB_PATH).resolve() != expected_database:
+
+    raise RuntimeError(
+        "Unsafe database path detected."
+    )
+
+program = unittest.main(
+    module=None,
+    argv=[
+        "unittest",
+        "-v",
+        *{list(AI_TEST_MODULES)!r}
+    ],
+    exit=False
+)
+
+result = program.result
+
+if (
+    not result.wasSuccessful()
+    or result.testsRun != {EXPECTED_AI_TESTS}
+    or result.skipped
+    or result.expectedFailures
+    or result.unexpectedSuccesses
+):
+
+    raise SystemExit(1)
+
+if Path(database.DB_PATH).resolve() != expected_database:
+
+    raise RuntimeError(
+        "Database path was not restored."
+    )
+
+print(
+    "ALL {EXPECTED_AI_TESTS} AI AGENT TESTS PASSED"
+)
+"""
+
+    output = run_python(
+        ["-c", child_code],
+        isolated_project
+    )
+
+    if (
+        f"ALL {EXPECTED_AI_TESTS} "
+        "AI AGENT TESTS PASSED"
+    ) not in output:
+
+        raise RuntimeError(
+            "AI agent regression did not pass."
+        )
+
+    return EXPECTED_AI_TESTS
+
+
+
+# ==========================================
+# FOUNDATION SCRIPTS — SEPARATE DISPOSABLE DATABASES
+# ==========================================
+
+def run_foundation_regression(isolated_project, isolated_database):
+    print("\n" + "=" * 70)
+    print("PHASE 5 — FOUNDATION AND AUTHENTICATION REGRESSION")
+    print("=" * 70)
+
+    checks = 0
+    smokes = 0
+    for module, marker, expected_checks in FOUNDATION_TEST_SCRIPTS:
+        print("\nRunning:", module + ".py")
+        # These original scripts run assertions at module scope or under
+        # __main__, rather than defining unittest.TestCase subclasses.
+        # They may register/delete a customer. Never point them at the
+        # original database OR the isolated baseline used by earlier suites.
+        with TemporaryDirectory(prefix="twiggy_foundation_") as folder:
+            child_database = Path(folder).resolve() / "foundation.db"
+            create_database_snapshot(isolated_database, child_database)
+            child_code = f"""
+import runpy
+from pathlib import Path
+import app.database as database
+
+baseline = Path({str(isolated_database)!r}).resolve()
+temporary = Path({str(child_database)!r}).resolve()
+if Path(database.DB_PATH).resolve() != baseline or temporary == baseline:
+    raise RuntimeError("Unsafe database path detected.")
+database.DB_PATH = temporary
+conn = database.get_connection()
+try:
+    actual = Path(conn.execute("PRAGMA database_list").fetchone()[2]).resolve()
+    if actual != temporary:
+        raise RuntimeError("Foundation test connection escaped isolation.")
+finally:
+    conn.close()
+
+runpy.run_path({str(isolated_project / (module + ".py"))!r}, run_name="__main__")
+if Path(database.DB_PATH).resolve() != temporary:
+    raise RuntimeError("Foundation test changed its isolated database path.")
+print("FOUNDATION SCRIPT EXIT VERIFIED")
+"""
+            output = run_python(["-c", child_code], isolated_project)
+            lines = output.splitlines()
+            if lines.count(marker) != 1 or lines.count("FOUNDATION SCRIPT EXIT VERIFIED") != 1:
+                raise RuntimeError(f"{module}: required success marker missing or duplicated.")
+            if expected_checks:
+                # Auth, security and service scripts print numbered PASS
+                # messages. Delivery prints exactly four standalone PASSED.
+                if module == "test_delivery":
+                    observed = sum(line.strip() == "PASSED" for line in lines)
+                else:
+                    observed = sum(bool(re.fullmatch(r"Test \d+: .+ - PASSED", line.strip())) for line in lines)
+                if observed != expected_checks:
+                    raise RuntimeError(f"{module}: expected {expected_checks} checks, received {observed}.")
+                checks += observed
+            else:
+                smokes += 1
+            verify_database(child_database)
+            print("PASS:", module, "disposable database verified")
+    if checks != EXPECTED_FOUNDATION_CHECKS or smokes != EXPECTED_FOUNDATION_SMOKES:
+        raise RuntimeError("Foundation regression count mismatch.")
+    print(f"ALL {checks} FOUNDATION CHECKS AND {smokes} DATABASE SMOKE CHECK PASSED")
+    return checks, smokes
+
+
+def verify_test_inventory():
+    expected = {module + ".py" for module in ALL_TEST_MODULES}
+    actual = {path.name for path in PROJECT_ROOT.glob("test_*.py") if path.is_file()}
+    if len(ALL_TEST_MODULES) != EXPECTED_TOTAL_SUITES or len(expected) != EXPECTED_TOTAL_SUITES:
+        raise RuntimeError("Regression registration contains missing or duplicate test modules.")
+    if actual != expected:
+        raise RuntimeError(
+            "Test inventory changed. Missing: "
+            + ", ".join(sorted(expected - actual))
+            + "; unregistered: "
+            + ", ".join(sorted(actual - expected))
+        )
+    print(f"PASS: All {len(expected)} test files registered exactly once")
+
+
 # ==========================================
 # COMPLETE BACKEND REGRESSION
 # ==========================================
@@ -835,15 +1152,7 @@ def run_backend_regression():
             "Original database was not found."
         )
 
-    for module in STANDALONE_TEST_MODULES:
-
-        if not (
-            PROJECT_ROOT / (module + ".py")
-        ).is_file():
-
-            raise RuntimeError(
-                f"Missing required test module: {module}"
-            )
+    verify_test_inventory()
 
     original_hashes = capture_database_hashes(
         original_database
@@ -905,8 +1214,16 @@ def run_backend_regression():
                 isolated_database
             )
 
-            print("\nFINAL DATABASE VERIFICATION")
+            ai_tests = run_ai_regression(
+                isolated_project,
+                isolated_database
+            )
+            foundation_checks, foundation_smokes = run_foundation_regression(
+                isolated_project,
+                isolated_database
+            )
 
+            print("\nFINAL DATABASE VERIFICATION")
             verify_database(
                 isolated_database
             )
@@ -982,10 +1299,16 @@ def run_backend_regression():
         mcp_tests
     )
 
-    print(
-        "Total reported passing checks and cases:",
-        profile_checks + commerce_tests + mcp_tests
-    )
+    print("AI agent test modules passed:", len(AI_TEST_MODULES))
+    print("AI agent test cases passed:", ai_tests)
+    print("Foundation scripts passed:", len(FOUNDATION_TEST_SCRIPTS))
+    print("Foundation assertion checks passed:", foundation_checks)
+    print("Foundation database smoke checks passed:", foundation_smokes)
+    print("Total test files passed:", EXPECTED_TOTAL_SUITES)
+    total = profile_checks + commerce_tests + mcp_tests + ai_tests + foundation_checks
+    print("Total reported passing checks and cases:", total)
+    print("Total including database smoke check:", total + foundation_smokes)
+    print("Live external Gemini checks: separate opt-in verifiers (not counted)")
 
     print("\nALL BACKEND REGRESSION TESTS PASSED")
 
@@ -995,5 +1318,8 @@ def run_backend_regression():
 
 
 if __name__ == "__main__":
-
+    # Unicode test output must work on Windows CMD as well as UTF-8 shells.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     run_backend_regression()

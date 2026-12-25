@@ -643,7 +643,7 @@ def view_cart(user_id):
 # ==========================================
 
 
-def add_to_cart(user_id, dish_id, quantity=1):
+def add_to_cart(user_id, dish_id, quantity=1, expected_revision=None):
 
     dish_id = validate_dish_id(dish_id)
     quantity = validate_quantity(quantity)
@@ -656,6 +656,16 @@ def add_to_cart(user_id, dish_id, quantity=1):
         )
 
         user_id = context["user_id"]
+
+        # Verify revision inside the active
+        # write transaction before mutation.
+        enforce_cart_revision(
+            conn,
+            user_id,
+            context,
+            expected_revision
+        )
+
 
         ensure_dish_exists(conn, dish_id)
 
@@ -710,7 +720,8 @@ def add_to_cart(user_id, dish_id, quantity=1):
 def update_cart_quantity(
     user_id,
     dish_id,
-    quantity
+    quantity,
+    expected_revision=None
 ):
 
     dish_id = validate_dish_id(dish_id)
@@ -724,6 +735,16 @@ def update_cart_quantity(
         )
 
         user_id = context["user_id"]
+
+        # Verify revision inside the active
+        # write transaction before mutation.
+        enforce_cart_revision(
+            conn,
+            user_id,
+            context,
+            expected_revision
+        )
+
 
         existing_quantity = get_existing_quantity(
             conn,
@@ -776,7 +797,7 @@ def update_cart_quantity(
 # ==========================================
 
 
-def remove_from_cart(user_id, dish_id):
+def remove_from_cart(user_id, dish_id, expected_revision=None):
 
     dish_id = validate_dish_id(dish_id)
 
@@ -788,6 +809,16 @@ def remove_from_cart(user_id, dish_id):
         )
 
         user_id = context["user_id"]
+
+        # Verify revision inside the active
+        # write transaction before mutation.
+        enforce_cart_revision(
+            conn,
+            user_id,
+            context,
+            expected_revision
+        )
+
 
         cursor = conn.execute(
             """
@@ -817,7 +848,7 @@ def remove_from_cart(user_id, dish_id):
 # ==========================================
 
 
-def clear_cart(user_id):
+def clear_cart(user_id, expected_revision=None):
 
     with database_transaction(write=True) as conn:
 
@@ -827,6 +858,16 @@ def clear_cart(user_id):
         )
 
         user_id = context["user_id"]
+
+        # Verify revision inside the active
+        # write transaction before mutation.
+        enforce_cart_revision(
+            conn,
+            user_id,
+            context,
+            expected_revision
+        )
+
 
         conn.execute(
             """
@@ -853,7 +894,8 @@ def replace_cart_item(
     user_id,
     old_dish_id,
     new_dish_id,
-    quantity=None
+    quantity=None,
+    expected_revision=None
 ):
 
     old_dish_id = validate_dish_id(
@@ -884,6 +926,16 @@ def replace_cart_item(
         )
 
         user_id = context["user_id"]
+
+        # Verify revision inside the active
+        # write transaction before mutation.
+        enforce_cart_revision(
+            conn,
+            user_id,
+            context,
+            expected_revision
+        )
+
 
         old_quantity = get_existing_quantity(
             conn,
@@ -966,3 +1018,61 @@ def replace_cart_item(
         )
 
         return snapshot
+
+
+# ==========================================
+# ATOMIC CART REVISION PROTECTION
+# ==========================================
+
+
+def enforce_cart_revision(
+    conn,
+    user_id,
+    context,
+    expected_revision=None
+):
+
+    if expected_revision is None:
+
+        return
+
+    if (
+
+        isinstance(expected_revision, bool)
+
+        or not isinstance(expected_revision, int)
+
+        or expected_revision < 0
+    ):
+
+        raise CartValidationError(
+            "Invalid expected cart revision."
+        )
+
+    snapshot = get_cart_snapshot(
+        conn,
+        user_id,
+        context
+    )
+
+    current_revision = snapshot["revision"]
+
+    if (
+
+        isinstance(current_revision, bool)
+
+        or not isinstance(current_revision, int)
+
+        or current_revision < 0
+    ):
+
+        raise CartConflictError(
+            "Current cart revision could not be verified."
+        )
+
+    if current_revision != expected_revision:
+
+        raise CartConflictError(
+            "Your cart changed after approval. "
+            "Please review it and approve again."
+        )
