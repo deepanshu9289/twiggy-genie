@@ -98,6 +98,61 @@ class TestCartProposalPlanner(unittest.IsolatedAsyncioTestCase):
         lookup.assert_not_called()
         save.assert_not_called()
 
+    async def test_exact_customer_id_is_refreshed_from_real_menu_contract(self):
+        candidate = {**DISH, "restaurant_id": "R1"}
+        menu = {"status": "ok", "restaurant": {"restaurant_id": "R1",
+                "is_open": True, "dishes": [DISH]}}
+        planner = CartProposalPlanner({})
+        with patch(MODULE+"get_running_turn", return_value={"user_text":"Add dish D2 to my cart"}), \
+             patch(MODULE+"execute_conversation_tool", new_callable=AsyncMock, side_effect=[CART, menu]) as mcp, \
+             patch(MODULE+"load_candidate", return_value=candidate), \
+             patch(MODULE+"create_pending_approval") as save:
+            text, reads = await planner.propose(NS(), "u", "c", "t", "add_to_cart", {"dish_id":"D2"})
+        self.assertIn("No change has been made", text)
+        self.assertEqual(reads, 2)
+        self.assertEqual(mcp.await_args_list[1].args[4:], ("get_menu", {"restaurant_id":"R1","query":"Rice","limit":100}))
+        self.assertEqual(save.call_args.kwargs["cart_revision"], 7)
+        self.assertEqual(save.call_args.args[4], text)
+
+    async def test_explicit_id_missing_from_refreshed_menu_not_saved(self):
+        candidate = {**DISH, "restaurant_id":"R1"}
+        for menu in (
+            {"status":"restaurant_closed","restaurant":{"restaurant_id":"R1","is_open":False,"dishes":[DISH]}},
+            {"status":"ok","restaurant":{"restaurant_id":"R2","is_open":True,"dishes":[DISH]}},
+            {"status":"ok","restaurant":{"restaurant_id":"R1","is_open":True,"dishes":[]}},
+            {"status":"ok","restaurant":{"restaurant_id":"R1","is_open":True,"dishes":[{**DISH,"price":99}]}},
+        ):
+            with self.subTest(menu=menu), \
+                 patch(MODULE+"get_running_turn", return_value={"user_text":"Add D2"}), \
+                 patch(MODULE+"execute_conversation_tool", new_callable=AsyncMock, side_effect=[CART,menu]), \
+                 patch(MODULE+"load_candidate", return_value=candidate), \
+                 patch(MODULE+"create_pending_approval") as save:
+                text, reads = await CartProposalPlanner({}).propose(NS(),"u","c","t","add_to_cart",{"dish_id":"D2"})
+            self.assertIn("could not be verified",text)
+            self.assertEqual(reads,2)
+            save.assert_not_called()
+
+    async def test_partial_id_does_not_authorize_lookup(self):
+        with patch(MODULE+"get_running_turn", return_value={"user_text":"Add D22"}), \
+             patch(MODULE+"execute_conversation_tool", new_callable=AsyncMock, return_value=CART), \
+             patch(MODULE+"load_candidate") as lookup, patch(MODULE+"create_pending_approval") as save:
+            text, reads = await CartProposalPlanner({}).propose(NS(),"u","c","t","add_to_cart",{"dish_id":"D2"})
+        self.assertIn("retrieved menu",text)
+        self.assertEqual(reads,1)
+        lookup.assert_not_called()
+        save.assert_not_called()
+
+    async def test_explicit_id_cannot_bypass_diet_or_allergens(self):
+        with patch(MODULE+"get_running_turn", return_value={"user_text":"Add D2"}), \
+             patch(MODULE+"execute_conversation_tool", new_callable=AsyncMock, return_value=CART) as mcp, \
+             patch(MODULE+"load_candidate", side_effect=CartProposalUnavailable("Not suitable.")), \
+             patch(MODULE+"create_pending_approval") as save:
+            text, reads = await CartProposalPlanner({}).propose(NS(),"u","c","t","add_to_cart",{"dish_id":"D2"})
+        self.assertEqual(text,"Not suitable.")
+        self.assertEqual(reads,1)
+        mcp.assert_awaited_once()
+        save.assert_not_called()
+
     async def test_model_cannot_inject_confirmation(self):
         with patch(MODULE+"execute_conversation_tool", new_callable=AsyncMock) as mcp, \
              patch(MODULE+"create_pending_approval") as save:
@@ -227,6 +282,176 @@ class TestPersistentCartPlanning(OrderPreviewFixture, unittest.TestCase):
         self.assertEqual(claimed["claim"].operation.tool_name, "clear_cart")
         self.assertEqual(claimed["claim"].cart_revision, original["revision"])
         self.assertEqual(view_cart(self.user_id), original)
+
+
+class TestNumberedDishSelection(unittest.TestCase):
+    ANSWER = (
+        "3. **Chilli Paneer (Large)** – ₹231 (Rating: 3.5) [Dish ID: D0672] "
+        "4. **Chilli Paneer (Large)** – ₹277 (Rating: 3.3) [Dish ID: D0664]\n"
+        "Would you like to add any of these to your cart? Please let me know your preferred dish and quantity."
+    )
+
+    def test_number_selects_correct_duplicate_name(self):
+        from app.agent_numbered_selection import displayed_choice, parse_choice
+        self.assertEqual(displayed_choice(self.ANSWER,4)[0],"D0664")
+        self.assertEqual(displayed_choice(self.ANSWER,3)[0],"D0672")
+        self.assertEqual(parse_choice("option 4"),4)
+        self.assertIsNone(parse_choice("yes"))
+        self.assertIsNone(parse_choice("4 units"))
+
+    def test_duplicate_number_and_no_invitation_rejected(self):
+        from app.agent_numbered_selection import displayed_choice
+        self.assertIsNone(displayed_choice(self.ANSWER.replace("3.","4.",1),4))
+        self.assertIsNone(displayed_choice(self.ANSWER.split("Would you")[0],4))
+        self.assertIsNone(displayed_choice(self.ANSWER,5))
+
+    def test_resolves_only_previous_authenticated_tool_result(self):
+        from app.agent_numbered_selection import resolve_numbered_selection
+        module = "app.agent_numbered_selection."
+        previous = {"id":"previous","status":"COMPLETED","position":1,"user_id":"u","conversation_id":"c",
+                    "assistant_text":self.ANSWER}
+        current = {"id":"current","status":"RUNNING","position":2,"user_id":"u","conversation_id":"c","user_text":"4"}
+        event = {"event_type":"SUCCEEDED","tool_name":"get_menu","result":{"dishes":[
+            {"dish_id":"D0664","dish_name":"Chilli Paneer (Large)"}]}}
+        with patch(module+"get_conversation_history",return_value={"turns":[previous,current]}), \
+             patch(module+"list_tool_events",return_value=[event]):
+            self.assertEqual(resolve_numbered_selection("u","c","current","4"),"D0664")
+        for bad in ({**event,"event_type":"FAILED"},
+                    {**event,"tool_name":"place_order"},
+                    {**event,"result":{"dishes":[{"dish_id":"D0672","dish_name":"Chilli Paneer (Large)"}]}},
+                    {**event,"result":{"dishes":[{"dish_id":"D0664","dish_name":"Chicken"}]}}):
+            with patch(module+"get_conversation_history",return_value={"turns":[previous,current]}), \
+                 patch(module+"list_tool_events",return_value=[bad]):
+                self.assertIsNone(resolve_numbered_selection("u","c","current","4"))
+        with patch(module+"get_conversation_history",return_value={"turns":[{**previous,"user_id":"other"},current]}), \
+             patch(module+"list_tool_events",return_value=[event]):
+            self.assertIsNone(resolve_numbered_selection("u","c","current","4"))
+
+
+class TestNumberedProposal(unittest.IsolatedAsyncioTestCase):
+    async def test_number_is_one_unit_and_needs_approval(self):
+        with patch(MODULE+"get_running_turn",return_value={"user_text":"4"}), \
+             patch(MODULE+"resolve_numbered_selection",return_value="D2"), \
+             patch(MODULE+"execute_conversation_tool",new_callable=AsyncMock,return_value=CART) as mcp, \
+             patch(MODULE+"load_candidate",return_value=DISH), \
+             patch(MODULE+"create_pending_approval") as save:
+            text,reads=await CartProposalPlanner({}).propose(NS(),"u","c","t","add_to_cart",{"dish_id":"D2","quantity":1})
+        self.assertIn("Add 1",text)
+        self.assertIn("No change has been made",text)
+        self.assertEqual(reads,1)
+        self.assertEqual(mcp.await_args.args[4:],("view_cart",{}))
+        self.assertEqual(save.call_args.kwargs["cart_revision"],7)
+
+    async def test_number_cannot_authorize_wrong_dish_or_quantity_or_action(self):
+        for name,args in (
+            ("add_to_cart",{"dish_id":"D9","quantity":1}),
+            ("add_to_cart",{"dish_id":"D2","quantity":4}),
+            ("remove_from_cart",{"dish_id":"D2"}),
+        ):
+            with patch(MODULE+"get_running_turn",return_value={"user_text":"4"}), \
+                 patch(MODULE+"resolve_numbered_selection",return_value="D2"), \
+                 patch(MODULE+"execute_conversation_tool",new_callable=AsyncMock) as mcp, \
+                 patch(MODULE+"create_pending_approval") as save:
+                text,reads=await CartProposalPlanner({}).propose(NS(),"u","c","t",name,args)
+            self.assertEqual(reads,0)
+            mcp.assert_not_awaited()
+            save.assert_not_called()
+
+
+
+class TestAffirmativeDishSelection(unittest.TestCase):
+    ANSWER = ("Here are the details for **Chole Bhature (Regular)** (Dish ID: **D0811**) from "
+              "**Tadka Express 33**: Price ₹184, allergens: gluten. No order has been placed. "
+              "Let me know if you would like to add this to your cart!")
+
+    def test_single_invitation_parse(self):
+        from app.agent_affirmative_selection import single_dish_invitation
+        self.assertEqual(single_dish_invitation(self.ANSWER)[0],"D0811")
+        self.assertIsNone(single_dish_invitation(self.ANSWER.replace("add this to your cart","place an order")))
+        self.assertIsNone(single_dish_invitation(self.ANSWER+" Another dish D0812."))
+        self.assertIsNone(single_dish_invitation(self.ANSWER+" Reply yes to approve."))
+
+    def test_verified_reference_from_recent_same_conversation(self):
+        from app.agent_affirmative_selection import resolve_affirmative_selection
+        module = "app.agent_affirmative_selection."
+        source={"id":"source","status":"COMPLETED","position":1,"user_id":"u","conversation_id":"c"}
+        previous={**source,"id":"previous","position":2,"assistant_text":self.ANSWER}
+        current={**source,"id":"current","status":"RUNNING","position":3,"user_text":"yes"}
+        event={"event_type":"SUCCEEDED","tool_name":"get_menu","result":{"dishes":[
+            {"dish_id":"D0811","dish_name":"Chole Bhature (Regular)"}]}}
+        with patch(module+"get_conversation_history",return_value={"turns":[source,previous,current]}), \
+             patch(module+"list_tool_events",side_effect=lambda u,c,t,**kw: [event] if t=="source" else []):
+            self.assertEqual(resolve_affirmative_selection("u","c","current","yes"),"D0811")
+        for bad in ({**event,"event_type":"FAILED"}, {**event,"tool_name":"place_order"},
+                    {**event,"result":{"dishes":[{"dish_id":"D0811","dish_name":"Chicken"}]}}):
+            with patch(module+"get_conversation_history",return_value={"turns":[source,previous,current]}), \
+                 patch(module+"list_tool_events",return_value=[bad]):
+                self.assertIsNone(resolve_affirmative_selection("u","c","current","yes"))
+        with patch(module+"get_conversation_history",return_value={"turns":[source,{**previous,"user_id":"other"},current]}), \
+             patch(module+"list_tool_events",return_value=[event]):
+            self.assertIsNone(resolve_affirmative_selection("u","c","current","yes"))
+
+    def test_misspelled_affirmative_and_numbered_selection(self):
+        from app.agent_language import single_item_selection_reply
+        from app.agent_numbered_selection import parse_choice
+        for text in ("yess", "yes, add it", "sure", "okay"):
+            self.assertTrue(single_item_selection_reply(text))
+        for text in ("yes if cheaper", "no", "add five", "yes but change it"):
+            self.assertFalse(single_item_selection_reply(text))
+        self.assertEqual(parse_choice("optin 4 please"), 4)
+        self.assertEqual(parse_choice("pick 4"), 4)
+        self.assertIsNone(parse_choice("4 portions"))
+
+    def test_second_yes_after_non_invitation_does_not_restart(self):
+        from app.agent_affirmative_selection import resolve_affirmative_selection
+        module="app.agent_affirmative_selection."
+        prev={"id":"previous","status":"COMPLETED","position":1,"user_id":"u","conversation_id":"c",
+              "assistant_text":"Cart updated successfully. No order has been placed."}
+        current={**prev,"id":"current","status":"RUNNING","position":2,"user_text":"yes"}
+        with patch(module+"get_conversation_history",return_value={"turns":[prev,current]}), \
+             patch(module+"list_tool_events") as events:
+            self.assertIsNone(resolve_affirmative_selection("u","c","current","yes"))
+        events.assert_not_called()
+
+
+class TestAffirmativeProposal(unittest.IsolatedAsyncioTestCase):
+    async def test_yes_creates_only_revision_bound_proposal(self):
+        with patch(MODULE+"get_running_turn",return_value={"id":"t","user_text":"yes"}), \
+             patch(MODULE+"resolve_affirmative_selection",return_value="D2"), \
+             patch(MODULE+"execute_conversation_tool",new_callable=AsyncMock,return_value=CART) as mcp, \
+             patch(MODULE+"load_candidate",return_value=DISH), \
+             patch(MODULE+"create_pending_approval") as save:
+            text,reads=await CartProposalPlanner({}).propose(NS(),"u","c","t","add_to_cart",{"dish_id":"D2","quantity":1})
+        self.assertIn("No change has been made",text)
+        self.assertEqual(reads,1)
+        self.assertEqual(mcp.await_args.args[4:],("view_cart",{}))
+        self.assertEqual(save.call_args.kwargs["cart_revision"],7)
+
+    async def test_misspelled_yes_creates_proposal_only(self):
+        with patch(MODULE+"get_running_turn",return_value={"id":"t","user_text":"yess"}), \
+             patch(MODULE+"resolve_affirmative_selection",return_value="D2"), \
+             patch(MODULE+"execute_conversation_tool",new_callable=AsyncMock,return_value=CART) as mcp, \
+             patch(MODULE+"load_candidate",return_value=DISH), \
+             patch(MODULE+"create_pending_approval") as save:
+            text,reads=await CartProposalPlanner({}).propose(NS(),"u","c","t","add_to_cart",{"dish_id":"D2","quantity":1})
+        self.assertEqual(reads,1)
+        self.assertIn("No change has been made",text)
+        self.assertEqual(mcp.await_args.args[4:],("view_cart",{}))
+        self.assertEqual(save.call_args.kwargs["cart_revision"],7)
+
+    async def test_yes_cannot_authorize_wrong_dish_or_quantity_or_action(self):
+        for name,args in (("add_to_cart",{"dish_id":"D9","quantity":1}),
+                          ("add_to_cart",{"dish_id":"D2","quantity":4}),
+                          ("remove_from_cart",{"dish_id":"D2"})):
+            with patch(MODULE+"get_running_turn",return_value={"id":"t","user_text":"yes"}), \
+                 patch(MODULE+"resolve_affirmative_selection",return_value="D2"), \
+                 patch(MODULE+"execute_conversation_tool",new_callable=AsyncMock) as mcp, \
+                 patch(MODULE+"create_pending_approval") as save:
+                text,reads=await CartProposalPlanner({}).propose(NS(),"u","c","t",name,args)
+            self.assertEqual(reads,0)
+            mcp.assert_not_awaited()
+            save.assert_not_called()
+
 
 
 if __name__ == "__main__":

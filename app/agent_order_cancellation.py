@@ -18,7 +18,8 @@ from app.agent_mcp_client import (
 )
 from app.conversation_service import get_running_turn, require_running_turn
 from app.agent_order_planning import safe_label, OrderPlanningError
-from app.agent_guardrails import suspicious_text
+from app.agent_guardrails import suspicious_text, normalized
+from app.agent_language import proposal_text, unsafe_proposal_language
 from app.order_tracking import normalize_order_id, OrderNotFoundError, CANCELLABLE_STATUSES
 from app.transaction_manager import database_transaction
 
@@ -51,7 +52,10 @@ def cancellation_definition():
     )
 
 def is_cancellation_request(text):
-    return isinstance(text,str) and not suspicious_text(text) and bool(CANCEL_RE.search(text)) and not NEGATED_RE.search(text)
+    if not isinstance(text, str) or suspicious_text(text):
+        return False
+    text = proposal_text(normalized(text))
+    return not suspicious_text(text) and not unsafe_proposal_language(text) and bool(CANCEL_RE.search(text)) and not NEGATED_RE.search(text)
 
 def canonical_order_id(value):
     try:

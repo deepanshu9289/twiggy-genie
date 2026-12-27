@@ -18,7 +18,7 @@ from app.profile_service import (
 from app.conversation_service import (
     ConversationValidationError, ConversationNotFoundError, ConversationConflictError,
     create_conversation, list_conversations, get_conversation, get_conversation_history,
-    rename_conversation, require_turn, recover_expired_turn,
+    rename_conversation, delete_conversation, require_turn, recover_expired_turn,
 )
 from app.agent_conversation_service import (
     submit_commerce_message, AgentConversationError, AgentTurnPersistenceError,
@@ -221,6 +221,13 @@ def get_conversation_endpoint(conversation_id: str, user_id: CustomerId):
 @agent_router.patch("/conversations/{conversation_id}", response_model=ConversationResponse)
 def rename_conversation_endpoint(conversation_id: str, request: RenameConversationRequest, user_id: CustomerId):
     return public_conversation(rename_conversation(user_id, conversation_id, request.title))
+
+
+@agent_router.delete("/conversations/{conversation_id}")
+def delete_conversation_endpoint(conversation_id: str, user_id: CustomerId):
+    # Deletion is owner-scoped, transactional and cannot erase running
+    # operations. Placed orders and the cart are separate resources.
+    return delete_conversation(user_id, conversation_id)
 
 
 @agent_router.get("/conversations/{conversation_id}/history", response_model=ConversationHistoryResponse)

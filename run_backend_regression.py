@@ -1,4 +1,3 @@
-
 import hashlib
 import os
 import re
@@ -22,11 +21,12 @@ EXPECTED_PROFILE_CHECKS = 2353
 
 EXPECTED_COMMERCE_TESTS = 105
 
-EXPECTED_MCP_TESTS = 105
-EXPECTED_AI_TESTS = 368
+EXPECTED_MCP_TESTS = 106
+EXPECTED_AI_TESTS = 390
 EXPECTED_FOUNDATION_CHECKS = 26
 EXPECTED_FOUNDATION_SMOKES = 1
-EXPECTED_TOTAL_SUITES = 83
+EXPECTED_TOTAL_SUITES = 85
+EXPECTED_ACCOUNT_TESTS = 24
 
 
 COMMERCE_TEST_MODULES = (
@@ -129,8 +129,17 @@ PROFILE_TEST_MODULES = (
     'test_update_customer_profile',
 )
 
+# Account tests use their own synthetic database and mocked email transport.
+# Keep exact counts for every module so missing tests cannot silently pass.
+ACCOUNT_TEST_MODULES = (
+    ("test_email_registration", 12),
+    ("test_account_deletion", 12)
+)
+
+
 STANDALONE_TEST_MODULES = (
     COMMERCE_TEST_MODULES + MCP_TEST_MODULES + AI_TEST_MODULES
+    + tuple(module for module, _ in ACCOUNT_TEST_MODULES)
     + tuple(module for module, _, _ in FOUNDATION_TEST_SCRIPTS)
 )
 
@@ -1120,6 +1129,64 @@ print("FOUNDATION SCRIPT EXIT VERIFIED")
     return checks, smokes
 
 
+
+def run_account_regression(isolated_project, isolated_database):
+    print("\n" + "=" * 70)
+    print("PHASE 6 — ACCOUNT REGISTRATION AND DELETION SECURITY")
+    print("=" * 70)
+
+    before = capture_database_hashes(isolated_database)
+    total = 0
+    for module, expected_count in ACCOUNT_TEST_MODULES:
+        print("\nRunning:", module + ".py")
+        # Separate processes prevent mocked SMTP, database patches and
+        # temporary account fixtures from leaking into another test module.
+        child_code = f"""
+import unittest
+from pathlib import Path
+import app.database as database
+
+expected_database = Path({str(isolated_database)!r}).resolve()
+if Path(database.DB_PATH).resolve() != expected_database:
+    raise RuntimeError("Unsafe database path detected.")
+
+suite = unittest.defaultTestLoader.loadTestsFromName({module!r})
+if suite.countTestCases() != {expected_count}:
+    raise RuntimeError("Account security suite test count mismatch.")
+
+result = unittest.TextTestRunner(verbosity=2).run(suite)
+if (
+    not result.wasSuccessful()
+    or result.testsRun != {expected_count}
+    or result.skipped
+    or result.expectedFailures
+    or result.unexpectedSuccesses
+):
+    raise SystemExit(1)
+
+if Path(database.DB_PATH).resolve() != expected_database:
+    raise RuntimeError("Account test did not restore the database path.")
+
+print("ACCOUNT MODULE VERIFIED: {module} ({expected_count} tests)")
+"""
+        try:
+            output = run_python(["-c", child_code], isolated_project)
+        finally:
+            if capture_database_hashes(isolated_database) != before:
+                raise RuntimeError(
+                    "Account tests changed the isolated baseline database."
+                )
+        marker = f"ACCOUNT MODULE VERIFIED: {module} ({expected_count} tests)"
+        if output.splitlines().count(marker) != 1:
+            raise RuntimeError(f"{module}: missing or duplicate success marker.")
+        total += expected_count
+
+    if total != EXPECTED_ACCOUNT_TESTS:
+        raise RuntimeError("Account security regression count mismatch.")
+    print(f"ALL {total} ACCOUNT SECURITY TESTS PASSED")
+    return total
+
+
 def verify_test_inventory():
     expected = {module + ".py" for module in ALL_TEST_MODULES}
     actual = {path.name for path in PROJECT_ROOT.glob("test_*.py") if path.is_file()}
@@ -1223,6 +1290,10 @@ def run_backend_regression():
                 isolated_database
             )
 
+            account_tests = run_account_regression(
+                isolated_project,
+                isolated_database
+            )
             print("\nFINAL DATABASE VERIFICATION")
             verify_database(
                 isolated_database
@@ -1304,8 +1375,13 @@ def run_backend_regression():
     print("Foundation scripts passed:", len(FOUNDATION_TEST_SCRIPTS))
     print("Foundation assertion checks passed:", foundation_checks)
     print("Foundation database smoke checks passed:", foundation_smokes)
+    print("Account security modules passed:", len(ACCOUNT_TEST_MODULES))
+    print("Account security test cases passed:", account_tests)
     print("Total test files passed:", EXPECTED_TOTAL_SUITES)
-    total = profile_checks + commerce_tests + mcp_tests + ai_tests + foundation_checks
+    total = (
+        profile_checks + commerce_tests + mcp_tests + ai_tests
+        + foundation_checks + account_tests
+    )
     print("Total reported passing checks and cases:", total)
     print("Total including database smoke check:", total + foundation_smokes)
     print("Live external Gemini checks: separate opt-in verifiers (not counted)")

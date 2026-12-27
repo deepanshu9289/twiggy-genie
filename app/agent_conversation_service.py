@@ -324,6 +324,28 @@ async def maintain_turn_lease(
 
 
 def classify_failure(error):
+    # AnyIO may wrap a provider/MCP failure in a nested exception group.
+    # Classify a single consistent cause without exposing the exception text
+    # or treating an ambiguous multi-error group as an identifiable failure.
+    try:
+        from builtins import BaseExceptionGroup
+    except ImportError:
+        from exceptiongroup import BaseExceptionGroup
+    group_type = (BaseExceptionGroup,)
+    if isinstance(error, group_type):
+        leaves = []
+        pending = list(error.exceptions)
+        while pending and len(leaves) < 32 and len(pending) < 64:
+            item = pending.pop()
+            if isinstance(item, group_type):
+                pending.extend(item.exceptions)
+            else:
+                leaves.append(item)
+        if not pending and leaves:
+            codes = {classify_failure(item) for item in leaves}
+            if len(codes) == 1:
+                return codes.pop()
+        return "INTERNAL_ERROR"
 
     if isinstance(
         error,

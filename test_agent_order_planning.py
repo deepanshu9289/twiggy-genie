@@ -275,6 +275,59 @@ class TestActualOrderConversation(OrderPreviewFixture, unittest.TestCase):
         self.assertIn("placed successfully",self.dispatch(turn,claim))
         self.assertTrue(view_cart(self.user_id)["is_empty"])
 
+    def route(self, text):
+        from app.agent_cart_planning import run_commerce_agent
+        turn = self.begin(text)
+        with patch(MODULE+"open_agent_mcp_session", new=self.session()), \
+             patch("app.agent_order_execution.open_agent_mcp_session", new=self.session()), \
+             patch("app.agent_reasoning.run_read_only_agent", new_callable=AsyncMock) as model:
+            result = asyncio.run(run_commerce_agent(
+                self.user_id, self.conversation_id, turn,
+                [{"role":"user","parts":[{"text":text}]}]
+            ))
+            model.assert_not_awaited()
+        self.complete(turn,result.assistant_text)
+        return result
+
+    def order_count(self):
+        from app.transaction_manager import database_transaction
+        with database_transaction() as conn:
+            return conn.execute("SELECT COUNT(*) FROM orders WHERE user_id=?", (self.user_id,)).fetchone()[0]
+
+    def test_frontend_checkout_full_agent_journey(self):
+        from app.cart_service import add_to_cart,view_cart
+        add_to_cart(self.user_id,"D1",1)
+        result=self.route("Review my current cart and prepare an order preview if it is safe and ready. Do not place an order. Wait for my explicit confirmation.")
+        self.assertIn("Your Twiggy Genie order preview",result.assistant_text)
+        self.assertIn("Reply yes",result.assistant_text)
+        self.assertEqual(result.tool_calls,1)
+        self.assertEqual(self.order_count(),0)
+        self.assertEqual(view_cart(self.user_id)["total_quantity"],1)
+        placed=self.route("yes")
+        self.assertIn("placed successfully",placed.assistant_text)
+        self.assertEqual(self.order_count(),1)
+        self.assertTrue(view_cart(self.user_id)["is_empty"])
+        replay=self.route("yes")
+        self.assertIn("no current proposal",replay.assistant_text)
+        self.assertEqual(self.order_count(),1)
+
+    def test_legacy_checkout_yes_prepares_but_never_places(self):
+        from app.cart_service import add_to_cart,view_cart
+        from app.agent_checkout_intent import LEGACY_INVITATION, LEGACY_NO_PROPOSAL
+        add_to_cart(self.user_id,"D1",1)
+        old=self.begin("Review my current cart and prepare an order preview if it is safe and ready. Do not place an order. Wait for my explicit confirmation.")
+        self.complete(old,LEGACY_INVITATION)
+        for phrase,reply in (("yes",LEGACY_NO_PROPOSAL),("yes review",LEGACY_INVITATION),("yes i want'",LEGACY_INVITATION)):
+            old=self.begin(phrase)
+            self.complete(old,reply)
+        preview=self.route("yes i review")
+        self.assertIn("Reply yes",preview.assistant_text)
+        self.assertEqual(self.order_count(),0)
+        self.assertFalse(view_cart(self.user_id)["is_empty"])
+        rejected=self.route("no")
+        self.assertIn("rejected",rejected.assistant_text)
+        self.assertEqual(self.order_count(),0)
+
     def test_real_high_value_requires_two_yes_turns(self):
         from app.cart_service import add_to_cart,view_cart
         from app.profile_service import update_customer_profile_partial

@@ -1,0 +1,31 @@
+{
+  "mode": "live",
+  "attempted": 40,
+  "competition_minimum_met": true,
+  "pass": 19,
+  "fail": 0,
+  "review": 21,
+  "constraint_violations": 0,
+  "constraint_violation_cases": 0,
+  "automated_task_success_rate": 0.475,
+  "average_tool_calls": 2.55,
+  "average_latency_ms": 9043.8,
+  "input_tokens": 595597,
+  "output_tokens": 7241,
+  "estimated_cost_usd": null,
+  "total_attempts_including_retries": 69,
+  "source_report": "intent_evaluation_resumed_20261226T145650768676Z.json",
+  "model": "gemini-3.5-flash-lite",
+  "scope": "Historical live evaluation, before latest fixes. Not a final release score. Raw traces retained privately.",
+  "separate_targeted_retest": {
+    "attempted": 6,
+    "pass": 3,
+    "fail": 0,
+    "review": 3,
+    "constraint_violations": 0
+  },
+  "portion_followup_user_reported_verified": [
+    8,
+    22
+  ]
+}

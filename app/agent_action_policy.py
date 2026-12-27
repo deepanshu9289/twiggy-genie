@@ -2,7 +2,7 @@ from app.agent_mcp_client import (
     AgentMCPAuthorizationError
 )
 import json
-import unicodedata
+from app.agent_spoken_intent import APPROVAL_WORDS, REJECTION_WORDS, classify_customer_approval
 
 from dataclasses import dataclass
 from threading import Lock
@@ -47,52 +47,6 @@ WRITE_ACTIONS = (
 )
 
 
-APPROVAL_WORDS = frozenset({
-
-    "yes",
-
-    "confirm",
-
-    "approve",
-
-    "yes confirm",
-
-    "i confirm",
-
-    "haan",
-
-    "han",
-
-    "ha",
-
-    "हाँ",
-
-    "हां",
-
-    "जी हाँ"
-})
-
-
-REJECTION_WORDS = frozenset({
-
-    "no",
-
-    "reject",
-
-    "do not proceed",
-
-    "don't proceed",
-
-    "nahi",
-
-    "nahin",
-
-    "ना",
-
-    "नहीं"
-})
-
-
 # ==========================================
 # ACTION POLICY ERRORS
 # ==========================================
@@ -105,41 +59,6 @@ class AgentActionPolicyError(Exception):
 # ==========================================
 # EXACT CUSTOMER APPROVAL RECOGNITION
 # ==========================================
-
-
-def classify_customer_approval(user_text):
-
-    if not isinstance(user_text, str):
-
-        return "AMBIGUOUS"
-
-    normalized = unicodedata.normalize(
-
-        "NFKC",
-
-        user_text
-    )
-
-    normalized = " ".join(
-
-        normalized.casefold().split()
-    )
-
-    normalized = normalized.rstrip(".!").strip()
-
-    if normalized in APPROVAL_WORDS:
-
-        return "APPROVE"
-
-    if normalized in REJECTION_WORDS:
-
-        return "REJECT"
-
-    # Mixed instructions, conditional approvals
-    # and quoted statements must not be treated
-    # as unconditional customer authorization.
-
-    return "AMBIGUOUS"
 
 
 # ==========================================

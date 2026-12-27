@@ -372,19 +372,23 @@ def delivery_endpoint(
 
     return result
 
+from fastapi import Request, Response
+from pydantic import ConfigDict, SecretStr
+import sqlite3
+from app.registration_verification import (
+    RegistrationError, begin_registration, verify_registration
+)
+
+
 class RegisterRequest(BaseModel):
-    full_name: str = Field(
-        min_length=2,
-        max_length=100
-    )
+    model_config = ConfigDict(extra="forbid")
+    full_name: str = Field(min_length=2, max_length=100)
     email: EmailStr
-    password: str = Field(
-        min_length=8,
-        max_length=128
-    )
+    password: SecretStr
 
 
 class UserResponse(BaseModel):
+
     id: str
     full_name: str
     email: EmailStr
@@ -398,41 +402,51 @@ class RegisterResponse(BaseModel):
     user: UserResponse
 
 
-@app.post(
-    "/auth/register",
-    status_code=201,
-    response_model=RegisterResponse,
-    tags=["Authentication"]
-)
-def register_customer(request: RegisterRequest):
+class PendingRegistrationResponse(BaseModel):
+    status: Literal["verification_required"]
+    challenge_id: str
+    expires_in: int
+    message: str
+
+
+class VerifyRegistrationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge_id: str
+    code: SecretStr
+
+
+def registration_http_error(error):
+    return HTTPException(status_code=error.status, detail=str(error),
+                         headers={"Cache-Control": "no-store"})
+
+
+@app.post("/auth/register", status_code=202,
+          response_model=PendingRegistrationResponse, tags=["Authentication"])
+def register_customer(request: RegisterRequest, http_request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     try:
-        user = register_user(
-            full_name=request.full_name,
-            email=str(request.email),
-            password=request.password
-        )
+        return begin_registration(request.full_name, str(request.email),
+                                  request.password.get_secret_value(),
+                                  http_request.client.host if http_request.client else "unknown")
+    except RegistrationError as error:
+        raise registration_http_error(error) from None
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Registration service temporarily unavailable.",
+                            headers={"Cache-Control": "no-store"}) from None
 
-        return {
-            "message": "User registered successfully",
-            "user": user
-        }
 
-    except ValueError as error:
-        message = str(error)
+@app.post("/auth/register/verify", status_code=201,
+          response_model=RegisterResponse, tags=["Authentication"])
+def verify_customer_registration(request: VerifyRegistrationRequest, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return verify_registration(request.challenge_id, request.code.get_secret_value())
+    except RegistrationError as error:
+        raise registration_http_error(error) from None
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Registration service temporarily unavailable.",
+                            headers={"Cache-Control": "no-store"}) from None
 
-        if (
-            "already registered" in message
-            or "already exist" in message
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail="Email already registered."
-            )
-
-        raise HTTPException(
-            status_code=400,
-            detail=message
-        )
 
 class TokenResponse(BaseModel):
     access_token: str
@@ -505,6 +519,12 @@ app.include_router(agent_router)
 # ==========================================
 # AUTHENTICATED MCP HTTP ENDPOINT
 # ==========================================
+
+# Frontend routes must precede the root MCP transport mount.
+from app.frontend_api import frontend_router
+app.include_router(frontend_router)
+from app.account_settings_api import account_settings_router
+app.include_router(account_settings_router)
 
 app.mount(
     "/",

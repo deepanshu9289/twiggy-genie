@@ -1,9 +1,10 @@
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+
+from regression_verified_registration import register_verified_test_customer
 
 import app.database as database
 
@@ -116,8 +117,9 @@ def run_tests():
                     f"customer2-{uuid4().hex}@example.com"
                 )
 
-                registration_one = client.post(
-                    "/auth/register",
+                registration_one = register_verified_test_customer(
+                    client,
+                    expected_database=temporary_db_path,
                     json={
                         "full_name": "Test Customer One",
                         "email": email_one,
@@ -143,8 +145,9 @@ def run_tests():
                     "Registration excludes sensitive fields"
                 )
 
-                registration_two = client.post(
-                    "/auth/register",
+                registration_two = register_verified_test_customer(
+                    client,
+                    expected_database=temporary_db_path,
                     json={
                         "full_name": "Test Customer Two",
                         "email": email_two,

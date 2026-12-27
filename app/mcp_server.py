@@ -225,7 +225,9 @@ async def search_restaurants(
         "fastest"
     ] = "rating",
 
-    limit: int = 10
+    limit: int = 10,
+    min_spice: int = 0,
+    meal_kind: Literal["", "dessert", "main", "light", "snack", "breakfast"] = ""
 
 ) -> RestaurantSearchResult:
 
@@ -261,6 +263,8 @@ async def search_restaurants(
         ),
         jain_only=jain_only,
         max_spice=max_spice,
+        min_spice=min_spice,
+        meal_kind=meal_kind,
         max_eta_minutes=max_eta_minutes,
         sort_by=sort_by,
         limit=limit
@@ -305,7 +309,9 @@ async def get_menu(
 
     max_eta_minutes: int | None = None,
 
-    limit: int = 100
+    limit: int = 100,
+    min_spice: int = 0,
+    meal_kind: Literal["", "dessert", "main", "light", "snack", "breakfast"] = ""
 
 ) -> RestaurantMenuResult:
 
@@ -338,6 +344,8 @@ async def get_menu(
 
         jain_only=jain_only,
         max_spice=max_spice,
+        min_spice=min_spice,
+        meal_kind=meal_kind,
         max_eta_minutes=max_eta_minutes,
         limit=limit
     )

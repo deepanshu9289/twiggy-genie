@@ -552,6 +552,21 @@ def delete_conversation(
                 "while a turn is running."
             )
 
+        # Never erase the evidence of an uncertain commerce action. The
+        # approval table is optional in early service-level test fixtures.
+        has_approvals = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_action_approvals'"
+        ).fetchone()
+        if has_approvals and conn.execute(
+            """SELECT 1 FROM agent_action_approvals
+               WHERE conversation_id=? AND user_id=?
+               AND state IN ('CLAIMED','UNKNOWN') LIMIT 1""",
+            (conversation["id"], conversation["user_id"])
+        ).fetchone():
+            raise ConversationConflictError(
+                "Resolve the uncertain commerce action before deleting this conversation."
+            )
+
         conn.execute(
             """
             DELETE FROM agent_conversations

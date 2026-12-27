@@ -1,5 +1,6 @@
 
 import sqlite3
+from functools import partial
 import math
 
 from typing import Optional, Annotated
@@ -8,7 +9,8 @@ from typing import Optional, Annotated
 from fastapi import (
     APIRouter,
     Depends,
-    HTTPException
+    HTTPException,
+    Query
 )
 
 from pydantic import BaseModel, Field
@@ -343,12 +345,13 @@ def add_cart_item_endpoint(
 
     user_id: str = Depends(
         get_authenticated_customer_id
-    )
+    ),
 
+    expected_revision: Annotated[Optional[int], Query(ge=0, le=9007199254740991)] = None
 ):
 
     return execute_cart_operation(
-        add_to_cart,
+        add_to_cart if expected_revision is None else partial(add_to_cart, expected_revision=expected_revision),
         user_id,
         request.dish_id,
         request.quantity
@@ -372,12 +375,13 @@ def update_cart_item_endpoint(
 
     user_id: str = Depends(
         get_authenticated_customer_id
-    )
+    ),
 
+    expected_revision: Annotated[Optional[int], Query(ge=0, le=9007199254740991)] = None
 ):
 
     return execute_cart_operation(
-        update_cart_quantity,
+        update_cart_quantity if expected_revision is None else partial(update_cart_quantity, expected_revision=expected_revision),
         user_id,
         dish_id,
         request.quantity
@@ -399,12 +403,13 @@ def remove_cart_item_endpoint(
 
     user_id: str = Depends(
         get_authenticated_customer_id
-    )
+    ),
 
+    expected_revision: Annotated[Optional[int], Query(ge=0, le=9007199254740991)] = None
 ):
 
     return execute_cart_operation(
-        remove_from_cart,
+        remove_from_cart if expected_revision is None else partial(remove_from_cart, expected_revision=expected_revision),
         user_id,
         dish_id
     )

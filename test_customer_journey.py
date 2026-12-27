@@ -1,9 +1,10 @@
-
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+
+from regression_verified_registration import register_verified_test_customer
 
 import app.database as database
 
@@ -161,8 +162,9 @@ def run_tests():
                     f"journey-other-{uuid4().hex}@example.com"
                 )
 
-                registration = client.post(
-                    "/auth/register",
+                registration = register_verified_test_customer(
+                    client,
+                    expected_database=temporary_db_path,
                     json={
 
                         "full_name": "Journey Customer",
@@ -190,8 +192,9 @@ def run_tests():
                     "Sensitive account information excluded"
                 )
 
-                second_registration = client.post(
-                    "/auth/register",
+                second_registration = register_verified_test_customer(
+                    client,
+                    expected_database=temporary_db_path,
                     json={
 
                         "full_name": "Second Journey Customer",

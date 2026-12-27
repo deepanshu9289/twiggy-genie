@@ -7,6 +7,7 @@ from app.agent_customer_context import (
 )
 import json
 import time
+from app.agent_meal_constraints import parse_meal_constraints, matching_catalog_dishes, constrained_catalog_answer
 
 from copy import deepcopy
 from dataclasses import dataclass
@@ -102,6 +103,24 @@ RULES:
 
 16. Respond clearly and naturally in the
     customer's language.
+
+17. Interpret ordinary sentences, common misspellings,
+    transposed letters, short follow-ups and Hinglish.
+    Use the current customer message and verified recent context.
+    Search using the likely intended dish name without relaxing
+    any filters. If the intended dish, city, diet, allergy,
+    quantity or action is unclear, ask a concise question.
+    Never infer final authorization from spelling corrections.
+    Never invent a dish ID, quantity, or customer preference.
+18. Be conversational as well as useful. For greetings, explanations,
+    summaries of the available conversation and follow-up questions, reply
+    directly in the requested language when no fresh data is needed. For food
+    search, cart, order history, delivery, cancellation or checkout, rely on
+    the appropriate authenticated tools and explain what remains to confirm.
+    Never claim that an action succeeded before a verified result. Summarize
+    only information visible in this conversation; do not invent missing
+    history or silently change the user's saved preferences.
+    Keep voice-friendly answers concise unless the user requests detail.
 """.strip()
 
 
@@ -384,6 +403,15 @@ async def run_agent_reasoning(
     working_contents = deepcopy(contents)
     user_text = current_user_text(contents)
     verified_statuses = {}
+    constraints = parse_meal_constraints(user_text)
+    constrained_dishes = {}
+    catalog_searched = False
+    needs_address = False
+    if constraints.active:
+        system_instruction += ("\nExplicit current meal limits apply to every catalog call. "
+        "Do not relax price, ETA or positive spice preference after an empty result. "
+        "Use max_price, max_eta_minutes, min_spice and meal_kind; use an empty query for generic meal-category requests. "
+        "Do not substitute a different requested dish without asking. If no match, explain and ask the customer.")
     system_instruction += "\n\n" + GUARDRAIL_INSTRUCTIONS
 
     started_at = time.monotonic()
@@ -476,6 +504,8 @@ async def run_agent_reasoning(
                     "Model answer exceeded storage limits."
                 )
 
+            if constraints.active and catalog_searched:
+                answer = constrained_catalog_answer(constrained_dishes, constraints, needs_address)
             answer = guard_model_answer(answer, user_text, verified_statuses)
 
             latency_ms = int(
@@ -566,10 +596,14 @@ async def run_agent_reasoning(
                     answer, reads = "Please choose one cart change at a time.", 0
                 else:
                     call = proposals[0]
-                    answer, reads = await proposal_planner.propose(
-                        client, user_id, conversation_id, turn_id,
-                        call.name, deepcopy(call.arguments)
-                    )
+                    requested_id = call.arguments.get("dish_id") if call.name == "add_to_cart" else call.arguments.get("new_dish_id")
+                    if constraints.active and call.name in {"add_to_cart", "replace_cart_item"} and requested_id not in constrained_dishes:
+                        answer, reads = constrained_catalog_answer(constrained_dishes, constraints, needs_address), 0
+                    else:
+                        answer, reads = await proposal_planner.propose(
+                            client, user_id, conversation_id, turn_id,
+                            call.name, deepcopy(call.arguments)
+                        )
                 return AgentReasoningResult(
                     assistant_text=answer, model_version=response.model_version,
                     model_requests=model_requests, tool_rounds=tool_rounds + 1,
@@ -607,6 +641,9 @@ async def run_agent_reasoning(
 
             check_execution_budget(started_at)
 
+            arguments = deepcopy(call.arguments)
+            if constraints.active and call.name in {"search_restaurants", "get_menu"}:
+                arguments = constraints.arguments(arguments)
             tool_result = await execute_conversation_tool(
 
                 client,
@@ -619,12 +656,17 @@ async def run_agent_reasoning(
 
                 call.name,
 
-                deepcopy(call.arguments)
+                arguments
             )
 
             tool_calls += 1
-
             public_result = prepare_model_tool_result(tool_result)
+            if constraints.active and call.name in {"search_restaurants", "get_menu"}:
+                catalog_searched = True
+                needs_address |= tool_result.get("status") == "requires_address"
+                for dish in matching_catalog_dishes(public_result["data"], constraints):
+                    constrained_dishes[dish["dish_id"]] = dish
+
             if call.name in {"track_order", "get_order_history"}:
                 verified_statuses.update(current_order_statuses(public_result["data"]))
             if proposal_planner is not None:

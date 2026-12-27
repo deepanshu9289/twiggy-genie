@@ -288,3 +288,28 @@ def cancel_order_endpoint(
         user_id,
         order_id
     )
+
+
+# Authenticated server-pushed simulated order status feed for the chat UI.
+from fastapi import Request
+from fastapi.responses import StreamingResponse
+from app.auth_dependency import oauth2_scheme
+from app.order_live import iter_order_updates
+
+
+@order_router.get("/live/stream", response_class=StreamingResponse)
+async def live_order_stream_endpoint(
+    request: Request,
+    user_id: str = Depends(get_authenticated_customer_id),
+    token: str = Depends(oauth2_scheme)
+):
+    return StreamingResponse(
+        iter_order_updates(user_id, token, request),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store, no-transform",
+            "Pragma": "no-cache",
+            "X-Accel-Buffering": "no",
+            "X-Content-Type-Options": "nosniff",
+        }
+    )

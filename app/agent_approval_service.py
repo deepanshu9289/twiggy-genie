@@ -739,6 +739,14 @@ def claim_pending_approval(
             current["user_text"]
         )
 
+        # Only explicit, action-specific affirmative language is accepted.
+        # Misspellings and generic conversational acknowledgements never authorize.
+        if decision == "AMBIGUOUS" and pending["tool_name"] == "add_to_cart":
+            text = " ".join(current["user_text"].casefold().strip().rstrip(".!").split())
+            if text in {"yes add it", "yes, add it", "yes add this", "yes, add this",
+                        "yes add it please", "yes, add it please"}:
+                decision = "APPROVE"
+
         if decision == "REJECT":
 
             return resolve_pending(

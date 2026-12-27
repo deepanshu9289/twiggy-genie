@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6fbfa">
+<title>Twiggy Genie — Your food companion</title>
+<link rel="stylesheet" href="/ui/styles.css">
+<script type="module" src="/ui/app.js"></script>
+</head>
+<body>
+<div id="auth-view" class="auth-layout">
+  <section class="auth-story">
+    <a class="brand" href="/ui"><span class="brand-icon">✳</span>Twiggy<span>Genie</span></a>
+    <div class="story-content">
+      <span class="story-kicker">YOUR PERSONAL FOOD COMPANION</span>
+      <h1>Good food.<br>Better choices.</h1>
+      <p>Tell Genie what you're craving. Discover food that fits your budget, preferences and appetite.</p>
+      <div class="story-card"><span class="story-card-icon">✳</span><div><strong>Find something delicious.</strong><small>Food discovery, personalized recommendations and secure ordering.</small></div></div>
+    </div>
+    <footer>Made for the way you like to eat.</footer>
+  </section>
+  <section class="auth-panel">
+    <div class="auth-form-wrap">
+      <span class="mobile-brand brand"><span class="brand-icon">✳</span>Twiggy<span>Genie</span></span>
+      <h2 id="auth-title">Welcome back</h2>
+      <p id="auth-subtitle">Sign in to continue to your Genie.</p>
+      <form id="auth-form">
+        <label id="name-row" hidden>Full name<input id="full-name" autocomplete="name" maxlength="100"></label>
+        <label>Email address<input id="email" type="email" autocomplete="email" required maxlength="254" placeholder="you@example.com"></label>
+        <label id="password-row" for="password">Password
+          <span class="password-wrap">
+            <input id="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="Your password" aria-describedby="password-rules">
+            <button id="password-toggle" class="password-toggle" type="button" aria-label="Show password" aria-pressed="false" title="Show password"><span class="eye-symbol" aria-hidden="true"></span></button>
+          </span>
+        </label>
+        <ul id="password-rules" class="password-rules" hidden>
+          <li><span class="rule-indicator">○</span>8–128 characters</li>
+          <li><span class="rule-indicator">○</span>Uppercase letter</li>
+          <li><span class="rule-indicator">○</span>Lowercase letter</li>
+          <li><span class="rule-indicator">○</span>Number</li>
+          <li><span class="rule-indicator">○</span>Special character</li>
+        </ul>
+        <label id="verification-row" hidden>Verification code<input id="verification-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" disabled></label>
+        <p id="auth-success" class="auth-success" role="status" hidden></p>
+        <p id="auth-error" class="error" role="alert" hidden></p>
+        <button class="primary" id="auth-submit" type="submit">Sign in <span aria-hidden="true">→</span></button>
+      </form>
+      <p class="switch-auth"><span id="auth-switch-label">New to Twiggy Genie?</span> <button type="button" class="link-button" id="auth-switch">Create an account</button></p>
+      <div class="privacy-note">Your session is held in memory, not saved to browser storage.</div>
+    </div>
+  </section>
+</div>
+<div id="workspace" class="workspace" hidden>
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-top">
+      <button id="sidebar-close" class="small-button sidebar-close">Close menu</button>
+      <a class="brand" href="/ui"><span class="brand-icon">✳</span>Twiggy<span>Genie</span></a>
+      <nav class="workspace-nav" aria-label="Workspace navigation">
+        <button type="button" data-section="dashboard"><span class="nav-icon" aria-hidden="true">⌂</span>Dashboard</button>
+        <button type="button" data-section="chat"><span class="nav-icon" aria-hidden="true">✳</span>AI assistant</button>
+        <button type="button" data-section="discover"><span class="nav-icon" aria-hidden="true">⌕</span>Discover food</button>
+        <button type="button" data-section="explore"><span class="nav-icon" aria-hidden="true">⌕</span>Explore restaurants</button>
+        <button type="button" data-section="cart"><span class="nav-icon" aria-hidden="true">▤</span>Cart</button>
+        <button type="button" data-section="orders"><span class="nav-icon" aria-hidden="true">◷</span>Orders</button>
+        <button type="button" data-section="profile"><span class="nav-icon" aria-hidden="true">◎</span>Preferences</button>
+        <button type="button" data-section="addresses"><span class="nav-icon" aria-hidden="true">⌖</span>Addresses</button>
+        <button type="button" data-section="settings"><span class="nav-icon" aria-hidden="true">⚙</span>Settings</button>
+      </nav>
+      <button id="new-chat" class="new-chat" type="button"><span aria-hidden="true">＋</span> New conversation</button>
+      <div class="section-label">CONVERSATIONS</div>
+      <div id="conversations" class="conversations" aria-label="Conversation history"></div>
+      <button id="more-conversations" class="link-button load-more" hidden>Load more</button>
+    </div>
+    <div class="account"><span class="avatar" id="avatar">G</span><div class="account-info"><strong id="account-name"></strong><span>Signed in</span></div><button class="small-button" id="logout">Sign out</button></div>
+  </aside>
+  <main class="main">
+    <header class="topbar"><div class="topbar-left"><button class="mobile-menu small-button" id="menu" aria-controls="sidebar" aria-expanded="true" aria-label="Toggle sidebar" title="Toggle sidebar">☰</button><div><h1 id="conversation-title">Your Genie</h1><span id="topbar-subtitle" class="topbar-sub">Food discovery &amp; ordering assistant</span></div></div><div class="topbar-right"><span class="status-dot"></span><span>Live AI</span><button type="button" id="live-cart-toggle" class="small-button live-cart-toggle" aria-controls="live-cart" aria-expanded="false" hidden>Cart <span id="live-cart-count" class="live-cart-count"></span></button><button id="rename" class="small-button" hidden>Rename</button></div></header>
+    <div id="workspace-notifications" class="workspace-notifications">
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="order-completed-banner" class="order-completed-banner" aria-live="polite" hidden></section>
+      <section id="live-order-updates" class="live-order-updates" aria-label="Live simulated order updates" hidden></section>
+    </div>
+    <section id="commerce-panel" class="commerce-panel" aria-label="Commerce workspace" hidden></section>
+    <div id="thread" class="thread" aria-live="polite" aria-relevant="additions text">
+      <div id="welcome" class="welcome">
+        <div class="genie-mark" aria-hidden="true">✳</div>
+        <h2>What's on your plate today?</h2>
+        <p>Find your next favorite meal, compare choices or plan an order with Genie.</p>
+        <div class="suggestions">
+          <button type="button" data-prompt="Find highly rated vegetarian meals under Rs. 300 in my city."><strong>Explore my options</strong><span>Great food within my budget</span><span class="suggest-arrow">↗</span></button>
+          <button type="button" data-prompt="Help me find dishes that match my saved dietary preferences."><strong>Make it personal</strong><span>Find food that fits my preferences</span><span class="suggest-arrow">↗</span></button>
+          <button type="button" data-prompt="Show my current cart and check whether it is ready for checkout."><strong>Review my cart</strong><span>Check items before ordering</span><span class="suggest-arrow">↗</span></button>
+        </div>
+      </div>
+      <div id="messages" class="messages"></div>
+    </div>
+    <div class="compose-area" id="compose">
+      <div id="stream-status" class="stream-status" role="status" hidden><span class="pulse"></span><span id="stream-label"></span></div>
+      <button class="reconnect small-button" id="reconnect" hidden>Reconnect to existing turn</button>
+      <div class="voice-toolbar" id="voice-toolbar">
+        <label for="voice-language" class="voice-language-label">Voice language</label>
+        <select id="voice-language" aria-label="Voice language">
+          <option value="en-IN">English (India)</option>
+          <option value="hi-IN">Hindi (India)</option>
+        </select>
+        <label class="voice-talk-mode"><input type="checkbox" id="voice-talk-mode"> Talk mode</label>
+        <label class="voice-talk-mode" title="Use browser-provided online speech only if you consent"><input type="checkbox" id="voice-online-replies"> Online voice</label>
+        <button type="button" id="voice-mic" class="small-button voice-button" aria-pressed="false" aria-describedby="voice-privacy" disabled>🎙 Speak</button>
+      </div>
+      <p class="voice-status" id="voice-status" role="status" hidden></p>
+      <p class="voice-privacy" id="voice-privacy">Your browser may process microphone audio through its own online service. Review the transcript before sending; never dictate passwords. Talk mode starts listening, sends requests, reads replies and listens again until you stop it. Clear spoken approvals can be sent after Genie reads the reply. Say Stop or Talk mode off while listening, or press Stop talk mode. Online voice is optional and may send reply text to your browser’s speech service.</p>
+      <form id="composer" class="composer"><label class="sr-only" for="message-input">Your message</label><textarea id="message-input" maxlength="4000" rows="2" placeholder="Ask Genie what to eat…" required></textarea><button id="send" type="submit" class="send-button" aria-label="Send message">↑</button></form>
+      <p class="compose-note">Genie can make mistakes. Review all choices before confirming. Orders are simulated.</p>
+    </div>
+    <aside id="live-cart" class="live-cart" aria-label="Live shopping cart" hidden>
+      <button type="button" class="small-button live-cart-close" id="live-cart-close">Close cart</button>
+      <div id="live-cart-content"></div>
+    </aside>
+  </main>
+</div>
+<dialog id="rename-dialog"><form id="rename-form"><h2>Rename conversation</h2><label>Conversation title<input id="rename-input" maxlength="120" required></label><div class="dialog-actions"><button type="button" id="rename-cancel" class="small-button">Cancel</button><button type="submit" class="primary">Save</button></div></form></dialog>
+<noscript>This application requires JavaScript to connect securely to Twiggy Genie.</noscript>
+</body></html>

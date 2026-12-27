@@ -47,6 +47,12 @@ class TestAgentActionPolicy(
                 )
 
 
+    def test_natural_explicit_approval_not_fuzzy(self):
+        for text in ("yes please", "yes, please", "yes go ahead", "please proceed"):
+            self.assertEqual(classify_customer_approval(text), "APPROVE")
+        for text in ("yess", "ye", "yeah", "ok", "yes, add it", "yes but change it"):
+            self.assertEqual(classify_customer_approval(text), "AMBIGUOUS")
+
     def test_ambiguous_approval_rejected(self):
 
         for text in (

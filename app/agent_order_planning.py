@@ -8,6 +8,7 @@ import unicodedata
 from app.agent_action_policy import ExactActionAuthorization, normalize_action_proposal, make_place_order_operation
 from app.agent_guardrails import suspicious_text, sanitize_untrusted_text, checkout_intent_allowed
 from app.agent_approval_service import create_pending_approval
+from app.agent_checkout_intent import is_checkout_request, preflight_order
 from app.agent_mcp_client import (
     MCPToolDefinition, execute_conversation_tool, open_agent_mcp_session,
 )
@@ -27,15 +28,6 @@ a preview but never places an order. The server will show the actual order and
 ask for explicit confirmation. Never ask for or generate a confirmation ID.
 Do not claim an order has been placed, and never request place_order directly."""
 
-CHECKOUT_RE = re.compile(
-    r"\b(order|checkout|check\s+out|place\s+it|buy|purchase|proceed|mang(?:wa|ao|ana)|book)\b"
-    r"|ऑर्डर|आर्डर|मंगवा|मंगाओ|मंगाना|खरीद", re.IGNORECASE
-)
-NEGATED_RE = re.compile(
-    r"\b(?:don't|do not|dont|never|not|cancel)\s+(?:\w+\s+){0,3}(?:order|checkout|buy|purchase)\b"
-    r"|(?:ऑर्डर|आर्डर)\s*(?:मत|नहीं)|\border\s+(?:mat|nahi|nahin)\b", re.IGNORECASE
-)
-
 class OrderPlanningError(Exception):
     pass
 
@@ -46,9 +38,6 @@ def order_preview_definition():
         input_schema={"type":"object", "properties":{}, "required":[], "additionalProperties":False},
         output_schema={"type":"object"},
     )
-
-def is_checkout_request(text):
-    return (checkout_intent_allowed(text) and not NEGATED_RE.search(text))
 
 def safe_label(value, maximum=160):
     if not isinstance(value, str):
@@ -113,13 +102,6 @@ def order_approval_text(snapshot, kind):
         raise OrderPlanningError("Order preview exceeds safe display limits.")
     return text
 
-def preflight_order(user_id, conversation_id, turn_id):
-    with database_transaction(write=True) as conn:
-        turn = require_running_turn(conn, user_id, conversation_id, turn_id)
-        if not is_checkout_request(turn["user_text"]):
-            return None
-        return build_order_snapshot(conn, turn["user_id"])
-
 def verified_confirmation(user_id, conversation_id, turn_id, result, kind):
     """Bind the returned credential to an owned, unexpired, unchanged backend snapshot."""
     if not isinstance(result, dict):
@@ -177,10 +159,21 @@ async def prepare_order_preview(user_id, conversation_id, turn_id, arguments, en
         return "Please request checkout without supplying a confirmation ID.", 0
     try:
         preflight = await asyncio.to_thread(preflight_order, user_id, conversation_id, turn_id)
-    except (OrderPreviewError, CartConflictError):
-        return "Checkout is unavailable. Review your cart, saved preferences and default delivery address first.", 0
+    except OrderPreviewError as error:
+        # Only known static service messages may be displayed. No raw SQL or
+        # location details; leave cart and order unchanged on failure.
+        known = {
+            "Cannot preview an empty cart.": "Your cart is empty. Add a dish before checkout.",
+            "Add a default delivery address before ordering.": "Add and select a default delivery address in Addresses, then request checkout again.",
+            "Restaurant is closed.": "A restaurant in your cart is closed. Review the cart before checkout.",
+            "Restaurant is outside your delivery city.": "A restaurant is outside your default delivery city. Choose a matching address or dishes in your delivery city.",
+            "Delivery location is unavailable or unsupported.": "Your delivery location is unavailable or unsupported. Review your default address.",
+        }
+        return known.get(str(error), "Checkout is unavailable. Review your cart and default delivery address.") + " No order was placed.", 0
+    except CartConflictError:
+        return "Your cart has a safety, availability or saved-preference conflict. Review the cart issues before checkout. No order was placed.", 0
     if preflight is None:
-        return "Would you like to review your cart and prepare a checkout preview?", 0
+        return "I could not verify a checkout request. Request a preview of your current cart; no order has been placed.", 0
     policy = ExactActionAuthorization(normalize_action_proposal("preview_order", {}))
     # No order credentials are passed to Gemini. The audit service prevents
     # repeated preview dispatch in the same turn.

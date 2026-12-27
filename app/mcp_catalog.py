@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.agent_language import suggest_catalog_query
+
 from app.transaction_manager import (
     database_transaction
 )
@@ -50,7 +52,11 @@ class CatalogRestaurantNotFoundError(CatalogError):
 # ==========================================
 
 
+from app.meal_categories import matches_meal_kind
+
 class CatalogFilters(BaseModel):
+
+    meal_kind: Literal["", "dessert", "main", "light", "snack", "breakfast"] = ""
 
     query: str = Field(
         default="",
@@ -98,6 +104,8 @@ class CatalogFilters(BaseModel):
         ge=0,
         le=5
     )
+
+    min_spice: int = Field(default=0, ge=0, le=5)
 
     max_eta_minutes: int | None = Field(
         default=None,
@@ -621,6 +629,12 @@ def build_catalog_matches(
 
             continue
 
+        if not matches_meal_kind(row["dish_name"], filters.meal_kind):
+            continue
+
+        if type(row["spice_level"]) is not int or row["spice_level"] < filters.min_spice:
+            continue
+
         # Reuse the existing cart safety rules.
         # Never weaken saved customer preferences.
 
@@ -797,6 +811,23 @@ def build_catalog_matches(
 # ==========================================
 
 
+def catalog_matches_with_correction(rows, context, filters):
+    """Only retry a unique spelling correction; all original filters remain."""
+    matches = build_catalog_matches(rows, context, filters)
+    if matches or not filters.query:
+        return matches, None
+    labels = [label for row in rows for label in (
+        row["dish_name"], row["restaurant"], *decode_cuisine(row["cuisine"])
+    )]
+    corrected = suggest_catalog_query(filters.query, labels)
+    if corrected is None:
+        return matches, None
+    matches = build_catalog_matches(
+        rows, context, filters.model_copy(update={"query": corrected})
+    )
+    return matches, corrected if matches else None
+
+
 def search_catalog(
     user_id,
     filters
@@ -849,7 +880,7 @@ def search_catalog(
             city
         )
 
-        restaurants = build_catalog_matches(
+        restaurants, corrected_query = catalog_matches_with_correction(
             rows,
             context,
             filters
@@ -928,7 +959,8 @@ def search_catalog(
             restaurants=selected,
 
             message=(
-                "Matching restaurants found."
+                ("Matching restaurants found. Interpreted dish search as: " + corrected_query + "."
+                 if corrected_query else "Matching restaurants found.")
                 if selected
                 else "No matching safe dishes found."
             )
@@ -1042,7 +1074,7 @@ def get_catalog_menu(
             restaurant_id
         )
 
-        matches = build_catalog_matches(
+        matches, corrected_query = catalog_matches_with_correction(
             rows,
             context,
             effective_filters
@@ -1075,5 +1107,6 @@ def get_catalog_menu(
 
             total_matching_dishes=total_matches,
 
-            message="Matching menu retrieved."
+            message=("Matching menu retrieved. Interpreted dish search as: " + corrected_query + "."
+                     if corrected_query else "Matching menu retrieved.")
         )

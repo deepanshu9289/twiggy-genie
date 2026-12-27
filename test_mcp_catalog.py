@@ -228,6 +228,15 @@ class TestMCPCatalog(
             ["D1"]
         )
 
+    def test_misspelled_dish_query_preserves_filters(self):
+        result = self.search(city="Delhi", query="paner rice")
+        self.assertEqual([dish.dish_id for dish in self.get_dishes(result)], ["D1"])
+        self.assertIn("paneer rice", result.message)
+        blocked = self.search(city="Delhi", query="paner rice", max_price=1)
+        self.assertEqual(blocked.status, "no_matches")
+        wrong_city = self.search(city="Mumbai", query="paner rice")
+        self.assertNotIn("D1", [dish.dish_id for dish in self.get_dishes(wrong_city)])
+
     def test_price_filter(self):
 
         result = self.search(
