@@ -1,4 +1,5 @@
 import os
+import sqlite3
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -111,6 +112,14 @@ def decode_access_token(token: str):
 
         if not isinstance(user_id, str) or not user_id:
             return None
+
+        if "browser_session_id" in payload:
+            from app.browser_session_store import active_session
+            try:
+                if active_session(payload["browser_session_id"], user_id) is None:
+                    return None
+            except sqlite3.Error:
+                return None
 
         return payload
 

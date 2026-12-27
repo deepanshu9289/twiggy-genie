@@ -19,5 +19,5 @@ test("register and verify branches return before login",()=>{
   const submit=js.split('$("auth-form").addEventListener("submit"')[1].split('$("logout").addEventListener')[0];
   assert.match(submit,/api\("\/auth\/register"/);
   assert.match(submit,/setMode\("verify"\)[\s\S]*?return;[\s\S]*?api\("\/auth\/register\/verify"/);
-  assert.match(submit,/setMode\("login"\)[\s\S]*?return;[\s\S]*?api\("\/auth\/login"/);
+  assert.match(submit,/setMode\("login"\)[\s\S]*?return;[\s\S]*?api\("\/ui\/session\/login"/);
 });

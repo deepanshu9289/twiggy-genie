@@ -17,6 +17,7 @@ const statusMessage=status=>({400:"The request could not be accepted.",401:"Your
 async function api(path,{method="GET",body,form,auth=true,signal}={}) {
   const epoch=state.generation;
   const headers={Accept:"application/json"};
+  if(path.startsWith("/ui/session/"))headers["X-Twiggy-Browser"]="1";
   if(auth) { if(!state.token)throw new UIError("Please sign in first."); headers.Authorization="Bearer "+state.token; }
   let payload;
   if(form) payload=new URLSearchParams(form);
@@ -26,7 +27,7 @@ async function api(path,{method="GET",body,form,auth=true,signal}={}) {
   if(!result.ok) {
     if (result.status === 401) {
 
-    if (path === "/auth/login" && !auth) {
+    if ((path === "/auth/login" || path === "/ui/session/login") && !auth) {
         throw new UIError(
             "Invalid email or password. If you don't have an account, please create one first."
         );
@@ -112,7 +113,7 @@ function lockControls() {
   if(typeof liveCartControls==="function")liveCartControls();
   if(typeof voiceControls==="function")voiceControls(lock);
 }
-function signOut(message="") {
+function signOut(message="",revoke=true) {
   state.generation++; state.controller?.abort(); stopOrderFeed(); stopAllVoice(true);
   state.token=null; state.customerId=null; resetLiveCart(); ui20StopTracking(); ui20CloseCheckout(); state.cid=null; state.busy=false;state.loading=false;state.pending=null;state.controller=null;
   state.conversations=[];state.offset=0;state.turns.clear();
@@ -126,8 +127,65 @@ function signOut(message="") {
   show("workspace",false);show("auth-view",true);notice("");show("stream-status",false);show("welcome",true);
   setMode("login");setText("auth-error",message);show("auth-error",!!message);
   lockControls();
+  if(revoke)void revokeBrowserLogin();
 }
 $("auth-switch").addEventListener("click",()=>setMode(state.authMode==="login"||state.authMode==="verify"?"register":"login"));
+async function finishBrowserSignIn(token,epoch){
+  if(epoch!==state.generation)return;
+    if(!token||typeof token.access_token!=="string"||!token.access_token||token.token_type?.toLowerCase()!=="bearer")throw new UIError("Login response could not be verified.");
+    state.token=token.access_token;
+    const customer=await api("/auth/me");
+    if(!canUse(epoch))return;
+    if(!customer||typeof customer.full_name!=="string"||typeof customer.id!=="string"||!customer.id)throw new UIError("Unable to verify your account.");
+    state.customerId=customer.id;
+    setText("account-name",customer.full_name);setText("avatar",customer.full_name.trim().charAt(0).toUpperCase()||"G");
+    $("password").value="";$("full-name").value="";$("email").value="";
+    show("auth-view",false);show("workspace",true);
+    state.loading=true;lockControls();
+    try{await loadConversations(true)}catch(error){if(canUse(epoch))notice(safeError(error));}
+    finally{if(canUse(epoch)){state.loading=false;lockControls();}}
+    if(canUse(epoch))await openPanel("dashboard");
+}
+// TWIGGY BROWSER SESSION START
+let browserLogoutPromise=null;
+function revokeBrowserLogin(){
+  if(browserLogoutPromise)return browserLogoutPromise;
+  const epoch=state.generation;
+  browserLogoutPromise=fetch("/ui/session/logout",{method:"POST",
+    headers:{"X-Twiggy-Browser":"1",Accept:"application/json"},
+    credentials:"same-origin",cache:"no-store",redirect:"error"}).then(response=>{
+      if(!response.ok)throw new UIError("Sign-out could not be confirmed.");
+      return true;
+    }).catch(()=>{
+      if(epoch===state.generation){
+        setText("auth-error","Server sign-out could not be confirmed. Clear this site's cookies before leaving a shared device, or sign in and try again.");
+        show("auth-error",true);
+      }
+      return false;
+    }).finally(()=>{browserLogoutPromise=null;});
+  return browserLogoutPromise;
+}
+
+async function restoreBrowserSession(){
+  const epoch=state.generation;
+  $("auth-submit").disabled=true;$("auth-switch").disabled=true;
+  try{
+    const response=await fetch("/ui/session/restore",{method:"POST",
+      headers:{"X-Twiggy-Browser":"1",Accept:"application/json"},
+      credentials:"same-origin",cache:"no-store",redirect:"error"});
+    if(epoch!==state.generation||response.status===401)return;
+    if(!response.ok)throw new UIError("Session could not be restored. Please sign in.");
+    await finishBrowserSignIn(await response.json(),epoch);
+  }catch(error){
+    if(epoch===state.generation){
+      signOut(safeError(error),false);
+    }
+  }finally{
+    $("auth-submit").disabled=false;$("auth-switch").disabled=false;
+  }
+}
+// TWIGGY BROWSER SESSION END
+
 $("auth-form").addEventListener("submit",async event=>{
   event.preventDefault();
 
@@ -158,26 +216,16 @@ show("auth-success", false);
       setText("auth-success","Email verified. Your account is ready. Sign in with your password.");show("auth-success",true);
       $("password").focus();return;
     }
-    const token=await api("/auth/login",{auth:false,method:"POST",form:{username:email,password}});
-    if(!token||typeof token.access_token!=="string"||!token.access_token||token.token_type?.toLowerCase()!=="bearer")throw new UIError("Login response could not be verified.");
-    state.token=token.access_token;
-    const customer=await api("/auth/me");
-    if(!canUse(epoch))return;
-    if(!customer||typeof customer.full_name!=="string"||typeof customer.id!=="string"||!customer.id)throw new UIError("Unable to verify your account.");
-    state.customerId=customer.id;
-    setText("account-name",customer.full_name);setText("avatar",customer.full_name.trim().charAt(0).toUpperCase()||"G");
-    $("password").value="";$("full-name").value="";$("email").value="";
-    show("auth-view",false);show("workspace",true);
-    state.loading=true;lockControls();
-    try{await loadConversations(true)}catch(error){if(canUse(epoch))notice(safeError(error));}
-    finally{if(canUse(epoch)){state.loading=false;lockControls();}}
-    if(canUse(epoch))await openPanel("dashboard");
+    if(browserLogoutPromise)await browserLogoutPromise;
+    if(epoch!==state.generation)return;
+    const token=await api("/ui/session/login",{auth:false,method:"POST",form:{username:email,password}});
+    await finishBrowserSignIn(token,epoch);
   }catch(error){if(epoch===state.generation){state.token=null;setText("auth-error",safeError(error));show("auth-error",true);}}
   finally{$("password").value="";$("verification-code").value="";setPasswordVisible(false);updatePasswordFeedback();$("auth-submit").disabled=false;$("auth-switch").disabled=false;}
 });
 $("logout").addEventListener("click",()=>signOut());
 window.addEventListener("pagehide",()=>{state.controller?.abort();stopOrderFeed();stopAllVoice(true);state.token=null;});
-window.addEventListener("pageshow",event=>{if(event.persisted)signOut();});
+window.addEventListener("pageshow",event=>{if(event.persisted){signOut("",false);void restoreBrowserSession();}});
 function compactSidebar(){return window.matchMedia("(max-width: 850px)").matches;}
 function updateSidebarState(){
   const opened=compactSidebar()?$("sidebar").classList.contains("open"):!$("workspace").classList.contains("sidebar-collapsed");
@@ -2108,3 +2156,5 @@ function dispatchSpokenDraft(){
   }
 }
 // TWIGGY TALK MODE DISPATCH END
+
+void restoreBrowserSession();

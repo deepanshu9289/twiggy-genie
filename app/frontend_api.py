@@ -71,3 +71,7 @@ def frontend_food_catalog_3():
 @frontend_router.get("/food-catalog-4.png")
 def frontend_food_catalog_4():
     return frontend_file("food-catalog-4.png", "image/png")
+
+from app.browser_session_api import browser_session_router
+
+frontend_router.include_router(browser_session_router)

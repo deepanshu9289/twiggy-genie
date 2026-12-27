@@ -14,7 +14,7 @@ REQUIRED_TABLES = frozenset({
     "agent_action_approvals", "agent_action_dispatches", "restaurants", "dishes",
 })
 OPTIONAL_TABLES = frozenset({"sqlite_sequence", "pending_email_registrations",
-                            "registration_send_events", "account_deletion_attempts"})
+                            "registration_send_events", "account_deletion_attempts", "browser_sessions"})
 RATE_WINDOW = 900
 MAX_ATTEMPTS = 5
 
