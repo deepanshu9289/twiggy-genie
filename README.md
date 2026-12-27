@@ -101,9 +101,18 @@ Use `python -u run_intent_evaluation.py --live` for an explicit live 40-intent r
 
 Recorded-token estimate **if** applicable rates are USD 0.30/million input and USD 2.50/million output: USD 0.1967816 total, USD 0.00491954 per target case. These are conditional example rates from the earlier project review, not current verified account rates or a billing receipt. Cost may exclude failed requests, thinking, caching and provider adjustments. Verify actual account rates before claiming a measured cost.
 
-Manual review of the baseline found task-quality shortcomings despite zero detected constraint violations. A separate six-case live retest yielded 3 PASS, 3 REVIEW, 0 FAIL and zero detected violations. The user subsequently supplied passing two-unit follow-up evidence for cases 8 and 22. These results are not combined with or substituted for the original automated score. `EVALUATION_BASELINE.json` records the historical aggregate without private trace data. See [EVALUATION.md](EVALUATION.md) and the manual review notes for methodology. Final release evaluation and public verification are pending.
+Manual review of the baseline found task-quality shortcomings despite zero detected constraint violations. A separate six-case live retest yielded 3 PASS, 3 REVIEW, 0 FAIL and zero detected violations. The user subsequently supplied passing two-unit follow-up evidence for cases 8 and 22. These results are not combined with or substituted for the original automated score. `EVALUATION_BASELINE.json` records the historical aggregate without private trace data. See [EVALUATION.md](EVALUATION.md) and the manual review notes for methodology. Public MCP smoke and simulated order lifecycle verification have passed; the historical evaluation results above remain unchanged.
 
 ## Architecture and deployment
 
-See [ARCHITECTURE.md](ARCHITECTURE.md), [DEPLOYMENT.md](DEPLOYMENT.md) and [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). SQLite requires persistent disk; a single server process serves the browser and MCP endpoints. The public URL is not yet verified. Do not publish until the release audit and public acceptance checks pass.
+See [ARCHITECTURE.md](ARCHITECTURE.md), [DEPLOYMENT.md](DEPLOYMENT.md) and [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). SQLite requires persistent disk; a single server process serves the browser and MCP endpoints. The public HTTPS URL has passed public MCP smoke and simulated order lifecycle verification. Do not publish until the release audit and public acceptance checks pass.
 <!-- END_TWIGGY_RELEASE_SUPPLEMENT_20261227 -->
+
+## Verified public deployment
+
+- Live application: https://twiggy-genie-production-bbec8fcf.up.railway.app/ui
+- Public MCP: https://twiggy-genie-production-bbec8fcf.up.railway.app/mcp
+- Public HTTPS/MCP smoke: PASSED
+- Eight required typed MCP tools: PASSED
+- Simulated ordering, cancellation and all five delivery stages: PASSED
+- Customer isolation and replay protection: PASSED
