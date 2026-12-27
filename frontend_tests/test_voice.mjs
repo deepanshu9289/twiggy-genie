@@ -114,3 +114,17 @@ test("spoken reaffirmation requires the previous reply to have been heard",()=>{
  run(f,"voiceState.replyHeard=true");f.c.input="I said yes if cheaper";
  assert.equal(run(f,"voiceMaySendLive(input)"),false);
 });
+
+test("natural spoken cart-add confirmation needs the preceding reply",()=>{
+ const f=fixture();run(f,"startTalkMode()");
+ for(const text of ["Yes, please add it","yes please add this item to my cart","I said yes, add that item please"]){
+  f.c.input=text;
+  run(f,"voiceState.replyHeard=false");
+  assert.equal(run(f,"voiceMaySendLive(input)"),false,text);
+  run(f,"voiceState.replyHeard=true");
+  assert.equal(run(f,"voiceMaySendLive(input)"),true,text);
+ }
+ for(const text of ["yes please add it if cheaper","yes please add it and place the order","yes please add two","yes please add it?"]){
+  f.c.input=text;assert.equal(run(f,"voiceMaySendLive(input)"),false,text);
+ }
+});

@@ -2147,6 +2147,9 @@ function voiceMaySendLive(text){
   // Only exact spoken phrases after a completed reply has been read aloud.
   // The persisted proposal, expiry, revision, customer and action are checked
   // again by the backend. No approximate speech recognition can approve.
+  // Match the server's exact cart-add phrase grammar. This only sends
+  // customer text; the backend must still validate the pending action.
+  if(/^(?:yes|i said yes)(?:,)? (?:please )?add (?:it|this|this item|that item)(?: to (?:my|the) cart)?(?: please)?$/.test(t))return true;
   return /^(?:i (?:just )?(?:said|say),? yes|yes|yes please|yes, please|yes approve it|yes, approve it|yes approved it|yes, approved it|yes i approve it|yes i approve|yes i confirm|approve it|i approve it|confirm it|yes confirm|yes confirm it|yes, confirm it|confirm this change|yes confirm this change|yes confirm this order|confirm|i confirm|approve|i approve|yes go ahead|yes, go ahead|please proceed|yes add it|yes, add it|yes add this|yes, add this|no|reject|do not proceed|don't proceed|haan|han|ha|haan kar do|haan confirm karo|हाँ|हां|जी हाँ|हाँ कर दो|नहीं|ना|nahi|nahin)$/.test(t);
 }
 function dispatchSpokenDraft(){
