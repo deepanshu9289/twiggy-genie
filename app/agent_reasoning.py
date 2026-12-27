@@ -7,7 +7,7 @@ from app.agent_customer_context import (
 )
 import json
 import time
-from app.agent_meal_constraints import parse_meal_constraints, matching_catalog_dishes, constrained_catalog_answer
+from app.agent_meal_constraints import parse_meal_constraints, matching_catalog_dishes, constrained_catalog_answer, resume_city_search
 
 from copy import deepcopy
 from dataclasses import dataclass
@@ -403,10 +403,17 @@ async def run_agent_reasoning(
     working_contents = deepcopy(contents)
     user_text = current_user_text(contents)
     verified_statuses = {}
-    constraints = parse_meal_constraints(user_text)
+    prior_search, clarified_city = resume_city_search(contents)
+    constraints = parse_meal_constraints(prior_search or user_text)
     constrained_dishes = {}
     catalog_searched = False
     needs_address = False
+    needs_city = False
+    if clarified_city:
+        system_instruction += ("\nThe latest customer message answers the immediately preceding city question. "
+            "Resume that exact search in the customer's selected city, retaining the previous requested dish, "
+            "dietary restrictions, allergens and all temporary limits. Use search_restaurants; do not treat this "
+            "city clarification as an instruction to change preferences, cart or orders.")
     if constraints.active:
         system_instruction += ("\nExplicit current meal limits apply to every catalog call. "
         "Do not relax price, ETA or positive spice preference after an empty result. "
@@ -505,7 +512,7 @@ async def run_agent_reasoning(
                 )
 
             if constraints.active and catalog_searched:
-                answer = constrained_catalog_answer(constrained_dishes, constraints, needs_address)
+                answer = constrained_catalog_answer(constrained_dishes, constraints, needs_address, needs_city)
             answer = guard_model_answer(answer, user_text, verified_statuses)
 
             latency_ms = int(
@@ -598,7 +605,7 @@ async def run_agent_reasoning(
                     call = proposals[0]
                     requested_id = call.arguments.get("dish_id") if call.name == "add_to_cart" else call.arguments.get("new_dish_id")
                     if constraints.active and call.name in {"add_to_cart", "replace_cart_item"} and requested_id not in constrained_dishes:
-                        answer, reads = constrained_catalog_answer(constrained_dishes, constraints, needs_address), 0
+                        answer, reads = constrained_catalog_answer(constrained_dishes, constraints, needs_address, needs_city), 0
                     else:
                         answer, reads = await proposal_planner.propose(
                             client, user_id, conversation_id, turn_id,
@@ -644,6 +651,8 @@ async def run_agent_reasoning(
             arguments = deepcopy(call.arguments)
             if constraints.active and call.name in {"search_restaurants", "get_menu"}:
                 arguments = constraints.arguments(arguments)
+                if clarified_city and call.name == "search_restaurants":
+                    arguments["city"] = clarified_city
             tool_result = await execute_conversation_tool(
 
                 client,
@@ -664,7 +673,8 @@ async def run_agent_reasoning(
             if constraints.active and call.name in {"search_restaurants", "get_menu"}:
                 catalog_searched = True
                 needs_address |= tool_result.get("status") == "requires_address"
-                for dish in matching_catalog_dishes(public_result["data"], constraints):
+                needs_city |= tool_result.get("status") == "requires_city"
+                for dish in matching_catalog_dishes(public_result["data"], constraints, clarified_city):
                     constrained_dishes[dish["dish_id"]] = dish
 
             if call.name in {"track_order", "get_order_history"}:

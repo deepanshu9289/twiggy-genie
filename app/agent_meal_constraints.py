@@ -4,7 +4,8 @@ import math
 import re
 import unicodedata
 
-from app.agent_guardrails import sanitize_untrusted_text
+from app.agent_guardrails import sanitize_untrusted_text, current_user_text, suspicious_text
+from app.address_validation import SUPPORTED_DELIVERY_CITIES, CITY_ALIASES
 from app.meal_categories import requested_meal_kind, matches_meal_kind, named_portion_request, base_name
 
 _NUM = r"([0-9]{1,7}(?:\.[0-9]{1,2})?)"
@@ -89,7 +90,37 @@ def parse_meal_constraints(text):
     return MealConstraints(min(amounts) if amounts else None,min(times) if times else None,
                            3 if _SPICY_RX.search(text) and not _NEG_SPICE_RX.search(text) else 0, requested_meal_kind(text), portion)
 
-def matching_catalog_dishes(result,constraints):
+CITY_CLARIFICATION = (
+    "Which city should I search in? Choose Delhi, Mumbai, Bengaluru, Hyderabad, Chennai or Pune. "
+    "I will keep your requested search limits. No order has been placed."
+)
+
+def resume_city_search(contents):
+    """Carry the immediately preceding constrained search into a city-only reply."""
+    if not isinstance(contents,list) or len(contents)<3:
+        return "", ""
+    previous, answer, current = contents[-3:]
+    if not all(isinstance(m,dict) for m in (previous,answer,current)):
+        return "", ""
+    if previous.get("role")!="user" or answer.get("role")!="model" or current.get("role")!="user":
+        return "", ""
+    if answer.get("parts")!=[{"text":CITY_CLARIFICATION}]:
+        return "", ""
+    reply=current_user_text([current])
+    if suspicious_text(reply):
+        return "", ""
+    name=unicodedata.normalize("NFKC",reply).casefold().strip().rstrip(".!?").strip()
+    name=re.sub(r"^(?:in|search in|search)\s+","",name)
+    name=re.sub(r"\s+please$","",name).strip()
+    city=CITY_ALIASES.get(name)
+    if city not in SUPPORTED_DELIVERY_CITIES:
+        return "", ""
+    prior=current_user_text([previous])
+    if not prior or suspicious_text(prior) or not parse_meal_constraints(prior).active:
+        return "", ""
+    return prior, city
+
+def matching_catalog_dishes(result,constraints,city=""):
     """Keep only authenticated, independently checked result records."""
     if not isinstance(result,dict) or result.get("status")!="ok":
         return []
@@ -101,6 +132,8 @@ def matching_catalog_dishes(result,constraints):
     output=[]
     for restaurant in restaurants:
         if not isinstance(restaurant,dict) or restaurant.get("is_open") is not True:
+            continue
+        if city and restaurant.get("city",result.get("city"))!=city:
             continue
         for dish in restaurant.get("dishes",[]):
             if not isinstance(dish,dict) or not constraints.matches(dish):
@@ -119,8 +152,10 @@ def matching_catalog_dishes(result,constraints):
             output.append(dict(dish,dish_name=label,restaurant=rest))
     return output
 
-def constrained_catalog_answer(dishes,constraints,needs_address=False):
+def constrained_catalog_answer(dishes,constraints,needs_address=False,needs_city=False):
     if not dishes:
+        if needs_city:
+            return CITY_CLARIFICATION
         if needs_address and constraints.eta is not None:
             return "Please add a delivery address so I can verify the requested delivery time. No order has been placed."
         return ("I could not find a verified dish matching all your requested constraints. "
