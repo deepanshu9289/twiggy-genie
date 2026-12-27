@@ -456,6 +456,14 @@ async def run_commerce_agent(user_id, conversation_id, turn_id, contents, endpoi
         return deterministic_result("No pending change was approved.", started)
     if state == "SUPERSEDED" and re.match(r"^(?:yes|yeah|yep|haan|confirm|approve)\b", turn["user_text"].strip().casefold()):
         return deterministic_result("I couldn't safely understand that confirmation. The old proposal is no longer active. Please request the dish again, then say 'yes, approve it' to confirm the new proposal.", started)
+    # Read-only follow-ups about displayed options must not start a new search.
+    if turn.get("id") == turn_id:
+        from app.agent_menu_comparison import comparison_metric, compare_previous_menu
+        if comparison_metric(turn["user_text"]) is not None:
+            comparison = await asyncio.to_thread(
+                compare_previous_menu, user_id, conversation_id, turn_id, turn["user_text"]
+            )
+            return deterministic_result(comparison, started)
     if read_only_menu_request(turn["user_text"]):
         return await run_read_only_agent(user_id, conversation_id, turn_id, contents,
                                          endpoint=endpoint, cart_proposals=False)

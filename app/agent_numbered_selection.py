@@ -52,7 +52,9 @@ def comparison_followup(turn):
     if not isinstance(question, str) or not isinstance(answer, str):
         return False
     clean = " ".join(normalized(question).split())
-    return bool(COMPARISON_QUESTION.fullmatch(clean) and not suspicious_text(answer)
+    from app.agent_menu_comparison import comparison_metric
+    return bool((COMPARISON_QUESTION.fullmatch(clean) or comparison_metric(question) is not None)
+                and not suspicious_text(answer)
                 and not NUMBER.search(answer) and INVITE.search(answer))
 
 

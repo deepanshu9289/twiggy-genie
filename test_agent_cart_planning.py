@@ -479,5 +479,119 @@ class TestAffirmativeProposal(unittest.IsolatedAsyncioTestCase):
 
 
 
+
+class TestVerifiedMenuComparison(unittest.TestCase):
+    def setUp(self):
+        from app.agent_menu_comparison import compare_previous_menu
+        self.compare = compare_previous_menu
+        self.shared = {"user_id":"u","conversation_id":"c","status":"COMPLETED"}
+        self.menu = {**self.shared,"id":"menu","position":1,"user_text":"Paneer under 300",
+                     "assistant_text":"1. Kadai Paneer [Dish ID: D1] - Rs. 277 (Rating: 4.1)\n"
+                       "2. Paneer Tikka [Dish ID: D2] - Rs. 184 (Rating: 4.8)\n"
+                       "Which dish would you like to add to your cart?"}
+        self.result={"status":"ok","restaurants":[{"name":"Kitchen","is_open":True,"dishes":[
+            {"dish_id":"D1","dish_name":"Kadai Paneer","price":277,"rating":4.1,"prep_minutes":10,"spice_level":2},
+            {"dish_id":"D2","dish_name":"Paneer Tikka","price":184,"rating":4.8,"prep_minutes":20,"spice_level":4},
+            {"dish_id":"D3","dish_name":"Secret other dish","price":10,"rating":5.0,"prep_minutes":1,"spice_level":0}]}]}
+        self.event={"tool_name":"search_restaurants","event_type":"SUCCEEDED","result":self.result}
+
+    def run_comparison(self, question="Which one has the highest rating?", *, menu=None, events=None, middle=()):
+        menu = self.menu if menu is None else menu
+        events = [self.event] if events is None else events
+        now={**self.shared,"id":"now","position":2+len(middle),"status":"RUNNING","user_text":question}
+        path="app.agent_menu_comparison."
+        with patch(path+"get_conversation_history",return_value={"turns":[menu,*middle,now]}), \
+             patch(path+"list_tool_events",side_effect=lambda u,c,t,**kw: events if t=="menu" else []):
+            return self.compare("u","c","now",question)
+
+    def test_highest_rating_uses_displayed_only_and_not_model_claim(self):
+        self.menu["assistant_text"]=self.menu["assistant_text"].replace("Rating: 4.1","Rating: 5.0")
+        answer=self.run_comparison()
+        self.assertIn("option 2: Paneer Tikka",answer)
+        self.assertIn("4.8/5",answer)
+        self.assertNotIn("D3",answer)
+        self.assertNotIn("D1",answer)
+
+    def test_price_and_preparation_and_spice(self):
+        for question,expected in [("Which of these is cheapest?","D2"),("Which one has the lowest price?","D2"),
+                                  ("Which dish is fastest?","D1"),("Which option is least spicy?","D1")]:
+            with self.subTest(question=question):
+                self.assertIn("[Dish ID: "+expected+"]",self.run_comparison(question))
+
+    def test_tie_is_not_arbitrarily_selected(self):
+        self.result["restaurants"][0]["dishes"][0]["rating"]=4.8
+        answer=self.run_comparison()
+        self.assertIn("D1",answer); self.assertIn("D2",answer); self.assertIn("tied",answer)
+
+    def test_missing_or_inconsistent_evidence_fails_closed(self):
+        from app.agent_menu_comparison import UNAVAILABLE
+        for change in ("remove","bool","closed","name","failed"):
+            import copy
+            event=copy.deepcopy(self.event)
+            restaurant=event["result"]["restaurants"][0]
+            dish=restaurant["dishes"][1]
+            if change=="remove": del dish["rating"]
+            elif change=="bool": dish["rating"]=True
+            elif change=="closed": restaurant["is_open"]=False
+            elif change=="name": dish["dish_name"]="Different name"
+            else: event["event_type"]="FAILED"
+            with self.subTest(change=change):
+                self.assertEqual(self.run_comparison(events=[event]),UNAVAILABLE)
+
+    def test_history_boundaries(self):
+        from app.agent_menu_comparison import UNAVAILABLE
+        for menu in ({**self.menu,"user_id":"other"},{**self.menu,"status":"FAILED"},{**self.menu,"position":0}):
+            self.assertEqual(self.run_comparison(menu=menu),UNAVAILABLE)
+        self.assertEqual(self.run_comparison(events=[self.event,{"tool_name":"add_to_cart","event_type":"SUCCEEDED"}]),UNAVAILABLE)
+        self.assertEqual(self.run_comparison(middle=[{**self.shared,"id":"mid","position":2,"user_text":"Find pizza","assistant_text":"Pizza"}]),UNAVAILABLE)
+
+    def test_non_comparisons_not_intercepted(self):
+        for query in ("Find the highest rated paneer in Mumbai","Which one is cheapest and order it",
+                      "Which one has the highest rating? Add it","Do not compare the cheapest",
+                      "Which one is cheapest if it has no dairy"):
+            self.assertIsNone(self.run_comparison(query))
+
+    def test_comparison_chain_preserves_number_and_source_constraints(self):
+        from app.agent_numbered_selection import resolve_numbered_selection
+        mid={**self.shared,"id":"mid","position":2,"user_text":"Which one has the highest rating?",
+             "assistant_text":self.run_comparison()}
+        self.assertIn("D2",self.run_comparison("Which one is cheapest?",middle=[mid]))
+        now={**self.shared,"id":"now","position":3,"status":"RUNNING","user_text":"1"}
+        path="app.agent_numbered_selection."
+        with patch(path+"get_conversation_history",return_value={"turns":[self.menu,mid,now]}), \
+             patch(path+"list_tool_events",side_effect=lambda u,c,t,**kw: [self.event] if t=="menu" else []):
+            selected=resolve_numbered_selection("u","c","now","1")
+        self.assertEqual(selected,"D1")
+        self.assertEqual(selected.source_text,"Paneer under 300")
+
+    def test_reference_after_comparison_uses_unique_winner(self):
+        from app.agent_contextual_selection import resolve_contextual_selection
+        mid={**self.shared,"id":"mid","position":2,"user_text":"Which one has the highest rating?",
+             "assistant_text":self.run_comparison()}
+        for query,ident in [("add that item","D2"),("Kadai Paneer","D1")]:
+            now={**self.shared,"id":"now","position":3,"status":"RUNNING","user_text":query}
+            path="app.agent_contextual_selection."
+            with patch(path+"get_conversation_history",return_value={"turns":[self.menu,mid,now]}), \
+                 patch(path+"list_tool_events",side_effect=lambda u,c,t,**kw: [self.event] if t=="menu" else []):
+                selected=resolve_contextual_selection("u","c","now",query)
+            self.assertEqual(selected.selection.dish.dish_id,ident)
+            self.assertEqual(selected.selection.source_text,"Paneer under 300")
+
+
+class TestVerifiedComparisonRouting(unittest.IsolatedAsyncioTestCase):
+    async def test_comparison_never_calls_model_or_mutation(self):
+        query="Which one has the highest rating?"
+        with patch(MODULE+"get_running_turn",return_value={"id":"t","user_text":query}), \
+             patch(MODULE+"claim_pending_approval",return_value={"status":"NONE"}), \
+             patch("app.agent_menu_comparison.compare_previous_menu",return_value="Verified comparison") as compare, \
+             patch("app.agent_reasoning.run_read_only_agent",new_callable=AsyncMock) as model, \
+             patch(MODULE+"execute_approved_cart_action",new_callable=AsyncMock) as mutation:
+            response=await run_commerce_agent("u","c","t",CONTENTS)
+        self.assertEqual(response.assistant_text,"Verified comparison")
+        self.assertEqual(response.tool_calls,0)
+        compare.assert_called_once_with("u","c","t",query)
+        model.assert_not_awaited();mutation.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

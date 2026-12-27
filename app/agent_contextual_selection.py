@@ -123,6 +123,7 @@ def resolve_contextual_selection(user_id,conversation_id,turn_id,user_text):
     next_turn=current
     focus=None
     selected_proposal=None
+    comparison_answer=None
     # Search only contiguous recent context. A new catalog call or unrelated
     # turn is a boundary. A previous failed clarification is not a new topic.
     for index in range(len(history)-2,-1,-1):
@@ -133,6 +134,13 @@ def resolve_contextual_selection(user_id,conversation_id,turn_id,user_text):
         if any(e["tool_name"] not in CATALOG_TOOLS|{"view_cart"} for e in events):break
         answer=turn.get("assistant_text","")
         catalog=[e for e in events if e["tool_name"] in CATALOG_TOOLS]
+        from app.agent_menu_comparison import PREFIX, INVITATION, comparison_focus
+        from app.agent_numbered_selection import comparison_followup
+        if (not events and comparison_followup(turn) and answer.startswith(PREFIX)
+                and answer.endswith(INVITATION)):
+            if comparison_answer is None:
+                comparison_answer=answer
+            continue
         if answer in RECOVERY_MESSAGES and not catalog:
             continue
         if answer.startswith("Proposed cart change: Add "):
@@ -164,6 +172,8 @@ def resolve_contextual_selection(user_id,conversation_id,turn_id,user_text):
             if reads:
                 options=verified_menu_options(answer,reads);source=src;break
         if not options:break
+        if focus is None and comparison_answer is not None:
+            focus=comparison_focus(comparison_answer,options)
         portion=named_portion_request(source.get("user_text"))
         default=selected_proposal[1] if selected_proposal else (portion[1] if portion else 1)
         # Legacy guard replies may be skipped only if the user's intervening
