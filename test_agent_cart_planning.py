@@ -291,6 +291,31 @@ class TestNumberedDishSelection(unittest.TestCase):
         "Would you like to add any of these to your cart? Please let me know your preferred dish and quantity."
     )
 
+    def test_production_number_survives_read_only_rating_comparison(self):
+        from app.agent_numbered_selection import resolve_numbered_selection
+        module = "app.agent_numbered_selection."
+        shared = {"user_id":"u", "conversation_id":"c", "status":"COMPLETED"}
+        first = {**shared, "id":"menu", "position":1, "user_text":"Paneer under 300", "assistant_text":self.ANSWER}
+        compare = {**shared, "id":"compare", "position":2, "user_text":"Which one has the highest rating?",
+                   "assistant_text":"The first dish has the highest rating. Which dish would you like to add to your cart?"}
+        now = {**shared, "id":"now", "position":3, "status":"RUNNING", "user_text":"4"}
+        event = {"event_type":"SUCCEEDED","tool_name":"get_menu","result":{"dishes":[
+            {"dish_id":"D0664","dish_name":"Chilli Paneer (Large)"}]}}
+        def resolve(mid, events):
+            with patch(module+"get_conversation_history",return_value={"turns":[first,mid,now]}), \
+                 patch(module+"list_tool_events",side_effect=lambda u,c,t,**kw: [event] if t=="menu" else events):
+                return resolve_numbered_selection("u","c","now","4")
+        chosen = resolve(compare, [])
+        self.assertEqual(chosen, "D0664")
+        self.assertEqual(chosen.source_text, "Paneer under 300")
+        self.assertEqual(chosen.quantity, 1)
+        self.assertIsNone(resolve(compare, [{"tool_name":"add_to_cart","event_type":"SUCCEEDED"}]))
+        self.assertIsNone(resolve(compare, [{"tool_name":"search_restaurants","event_type":"FAILED"}]))
+        self.assertIsNone(resolve({**compare,"user_text":"Find pizza"}, []))
+        self.assertIsNone(resolve({**compare,"user_id":"other"}, []))
+        self.assertIsNone(resolve({**compare,"assistant_text":"1. Another dish. Which dish would you like to add to your cart?"}, []))
+        self.assertIsNone(resolve({**compare,"status":"FAILED"}, []))
+
     def test_number_selects_correct_duplicate_name(self):
         from app.agent_numbered_selection import displayed_choice, parse_choice
         self.assertEqual(displayed_choice(self.ANSWER,4)[0],"D0664")

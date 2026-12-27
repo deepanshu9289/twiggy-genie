@@ -475,10 +475,18 @@ async def run_commerce_agent(user_id, conversation_id, turn_id, contents, endpoi
         )
         if selected is not None:
             from app.agent_mcp_client import open_agent_mcp_session
+            extra = {}
+            if hasattr(selected, "source_text"):
+                from app.agent_contextual_intent import DishChoice
+                extra["contextual"] = GroundedChoice(
+                    DishChoice(str(selected), selected.dish_name),
+                    selected.quantity, selected.source_text,
+                )
             async with open_agent_mcp_session(user_id, endpoint=endpoint) as client:
                 text, calls = await CartProposalPlanner({}, endpoint=endpoint).propose(
                     client, user_id, conversation_id, turn_id, "add_to_cart",
-                    {"dish_id": str(selected), "quantity": getattr(selected, "quantity", 1)}
+                    {"dish_id": str(selected), "quantity": getattr(selected, "quantity", 1)},
+                    **extra,
                 )
             return deterministic_result(text, started, calls)
         return deterministic_result(NUMBERED_SELECTION_HELP, started)

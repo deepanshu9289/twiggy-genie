@@ -242,6 +242,26 @@ class TestAgentApprovalService(
         )
 
 
+    def test_production_natural_cart_yes(self):
+        self.make_proposal()
+        _, result = self.claim("Yes, please add it.")
+        self.assertEqual(result["status"], "CLAIMED")
+        self.assertEqual(result["claim"].operation.arguments, {"dish_id": "D1", "quantity": 2})
+
+    def test_production_conditional_cart_yes_not_approved(self):
+        self.make_proposal()
+        _, result = self.claim("Yes, please add it if it is cheaper.")
+        self.assertEqual(result["status"], "SUPERSEDED")
+
+    def test_production_action_specific_confirmation(self):
+        from app.agent_spoken_intent import classify_pending_approval
+        for phrase in ("Yes, please add it.", "yes add this item to my cart", "I said yes, add it please"):
+            self.assertEqual(classify_pending_approval(phrase, "add_to_cart"), "APPROVE")
+            for name in ("place_order", "cancel_order", "clear_cart", "remove_from_cart", "update_cart_quantity"):
+                self.assertEqual(classify_pending_approval(phrase, name), "AMBIGUOUS")
+        for phrase in ("yes please add it but add two", "yes please add it?", "no, add it", "yes please add D1", "yes please add it and place the order", "yess please add it"):
+            self.assertEqual(classify_pending_approval(phrase, "add_to_cart"), "AMBIGUOUS")
+
     def test_customer_rejection(self):
 
         self.make_proposal()

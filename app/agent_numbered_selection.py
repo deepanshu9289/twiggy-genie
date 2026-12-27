@@ -37,6 +37,25 @@ NUMBERED_SELECTION_HELP = (
 )
 MAX_HISTORY = 8
 
+# Only explicit read-only comparison follow-ups may preserve old numbering.
+# The comparison must have no tool calls, no new numbering and must still
+# invite a cart choice. Never skip an unrelated turn, mutation or new search.
+COMPARISON_QUESTION = re.compile(
+    r"(?:(?:which (?:one|dish|option)(?: has| is)? (?:the )?(?:highest|best|lowest) (?:rating|price|cost))"
+    r"|(?:which (?:one|dish|option) is (?:the )?(?:cheapest|most affordable|highest rated|best rated))"
+    r"|(?:which (?:one|dish|option) has (?:the )?(?:highest|lowest) (?:spice level|preparation time)))"
+    r"[?]?", re.I,
+)
+def comparison_followup(turn):
+    question = turn.get("user_text")
+    answer = turn.get("assistant_text")
+    if not isinstance(question, str) or not isinstance(answer, str):
+        return False
+    clean = " ".join(normalized(question).split())
+    return bool(COMPARISON_QUESTION.fullmatch(clean) and not suspicious_text(answer)
+                and not NUMBER.search(answer) and INVITE.search(answer))
+
+
 
 
 class VerifiedDishSelection(str):
@@ -141,6 +160,7 @@ def resolve_numbered_selection(user_id, conversation_id, turn_id, user_text):
     # incomplete turn, or a gap in conversation history.
     next_turn = current
     previous = None
+    crossed_comparison = False
     for candidate in reversed(history[:-1]):
         if (candidate["status"] != "COMPLETED"
                 or candidate["position"] + 1 != next_turn["position"]):
@@ -151,6 +171,12 @@ def resolve_numbered_selection(user_id, conversation_id, turn_id, user_text):
         if is_help and parse_choice(candidate.get("user_text")) is not None:
             if list_tool_events(user_id, conversation_id, candidate["id"], limit=1):
                 return None
+            next_turn = candidate
+            continue
+        if comparison_followup(candidate):
+            if list_tool_events(user_id, conversation_id, candidate["id"], limit=200):
+                return None
+            crossed_comparison = True
             next_turn = candidate
             continue
         previous = candidate
@@ -181,7 +207,12 @@ def resolve_numbered_selection(user_id, conversation_id, turn_id, user_text):
             for record in extract_reference_records(event["result"], limit=2000):
                 name = record.get("dish_name",record.get("name"))
                 if record.get("dish_id") == dish_id and label_matches(label,name):
-                    return verified_selection(previous,dish_id,name)
+                    selected = verified_selection(previous,dish_id,name)
+                    if selected is not None and crossed_comparison:
+                        # Carry original search constraints into fresh menu validation.
+                        selected.source_text = candidate.get("user_text", previous.get("user_text", ""))
+                        selected.dish_name = name
+                    return selected
         if catalog:
             break
     return None

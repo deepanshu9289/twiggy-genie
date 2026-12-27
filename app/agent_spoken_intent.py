@@ -112,6 +112,23 @@ def classify_customer_approval(user_text):
     return "AMBIGUOUS"
 
 
+def classify_pending_approval(user_text, tool_name):
+    """Allow action-matched whole-utterance confirmations only for a live proposal.
+    A cart-add phrase must never authorize an order, cancellation or removal.
+    """
+    decision = classify_customer_approval(user_text)
+    if decision != "AMBIGUOUS" or tool_name != "add_to_cart" or not isinstance(user_text, str):
+        return decision
+    clean = " ".join(unicodedata.normalize("NFKC", user_text).casefold().split())
+    clean = clean.rstrip(".!").strip()
+    if re.fullmatch(
+        r"(?:yes|i said yes)(?:,)? (?:please )?add (?:it|this|this item|that item)"
+        r"(?: to (?:my|the) cart)?(?: please)?", clean
+    ):
+        return "APPROVE"
+    return "AMBIGUOUS"
+
+
 def explicit_dish_selection(user_text):
     """Whole-turn catalog ID selection, including common speech transcription.
     A bare number is still a menu choice, never treated as a catalog ID.

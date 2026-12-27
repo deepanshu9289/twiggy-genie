@@ -36,6 +36,12 @@ def explicit_preview_request(text):
     clean=proposal_text(normalized(text))
     # Only complete clauses are accepted; a quoted or hypothetical instruction
     # cannot match. Question punctuation is allowed for a polite request only.
+    # Split a conjunction only if it introduces an explicit preview-only
+    # restriction. Unrecognized clauses (negation, condition, mutation) fail.
+    clean = re.sub(
+        r"\s*,?\s+but\s+(?=(?:do not|don't|dont|never)\s+place\s+)",
+        ". ", clean,
+    )
     parts=[p.strip() for p in re.split(r"[.!;]+",clean) if p.strip()]
     if not parts:
         return False
