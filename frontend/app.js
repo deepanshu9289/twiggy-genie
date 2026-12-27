@@ -892,15 +892,31 @@ function ui20PreviewValid(data,stage){
   if(!Number.isSafeInteger(total)||total!==data.total_price||data.requires_additional_confirmation!==(total>2000))throw new UIError("Order preview totals could not be verified.");
   return data;
 }
+function ui20CheckoutAddressHelp(context,customerId){
+  if(!customerId||!context||context.user_id!==customerId||
+    typeof context.has_default_address!=="boolean"||typeof context.eta_available!=="boolean"||
+    (context.eta_available&&!context.has_default_address))
+    throw new UIError("Delivery readiness could not be verified.");
+  if(!context.has_default_address)return "Add a default delivery address before checking out. Your cart has been kept unchanged.";
+  if(!context.eta_available)return "Your default delivery address is incomplete or unsupported. Update the city and accurate location before checking out. Your cart has been kept unchanged.";
+  return null;
+}
 async function ui20StartCheckout(){
   if(!ui20Idle()||!liveCart.data||liveCart.data.is_empty||!liveCart.data.is_valid)return;
   const epoch=state.generation;state.loading=true;lockControls();
+  let addressHelp=null;
   try{
-    const preview=ui20PreviewValid(await api("/orders/preview",{method:"POST"}),"initial");
+    const context=await api("/profile/context");
     if(!canUse(epoch))return;
-    ui20CheckoutDialog(preview,preview.delivery_address,"initial");
+    addressHelp=ui20CheckoutAddressHelp(context,state.customerId);
+    if(!addressHelp){
+      const preview=ui20PreviewValid(await api("/orders/preview",{method:"POST"}),"initial");
+      if(!canUse(epoch))return;
+      ui20CheckoutDialog(preview,preview.delivery_address,"initial");
+    }
   }catch(e){if(canUse(epoch))notice("Unable to prepare a verified order preview. Check your delivery address, cart and saved preferences. "+safeError(e));}
   finally{if(canUse(epoch)){state.loading=false;lockControls();}}
+  if(addressHelp&&canUse(epoch))await ui20Open("addresses",addressHelp);
 }
 function ui20CheckoutDialog(preview,address,stage){
   ui20CloseCheckout();
