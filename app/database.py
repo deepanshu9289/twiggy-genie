@@ -1,10 +1,11 @@
 
+import os
 import sqlite3
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-DB_PATH = BASE_DIR / "data" / "twiggy.db"
+DB_PATH = Path(os.environ["TWIGGY_DB_PATH"]).expanduser().resolve() if os.environ.get("TWIGGY_DB_PATH") else BASE_DIR / "data" / "twiggy.db"
 
 
 def get_connection():
